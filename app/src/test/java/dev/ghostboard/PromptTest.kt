@@ -18,12 +18,6 @@ class PromptTest {
         assertTrue(!Prompt.thread(listOf("hi"), " ").contains("What I want"))
     }
 
-    @Test fun toneParsed() {
-        assertEquals(true, Prompt.tone("Yes."))
-        assertEquals(false, Prompt.tone(" no"))
-        assertEquals(null, Prompt.tone("hmm"))
-    }
-
     @Test fun cleanStripsChatter() {
         assertEquals("I am going home.", Prompt.clean("Here is the corrected text:\n\"I am going home.\""))
         assertEquals("ok", Prompt.clean("<think>hmm</think>\nok<|im_end|>"))

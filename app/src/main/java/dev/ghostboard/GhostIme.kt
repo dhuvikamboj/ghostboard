@@ -913,15 +913,6 @@ class GhostIme : InputMethodService() {
         return text
     }
 
-    /** 🌐 Indian scripts to English; anything else to Hindi. */
-    private fun translate() {
-        val text = target() ?: return
-        val toEnglish = text.any { it.code in 0x0900..0x0A7F }
-        runAi("🌐 Translating, on this phone…") {
-            Llm.chat(this, if (toEnglish) Prompt.TO_ENGLISH else Prompt.TO_HINDI, text, maxTokens = (text.length * 2).coerceIn(64, 500))?.let(::listOf)
-        }
-    }
-
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
     private fun summarize() {
         val copied = clips.firstOrNull()?.text
@@ -929,19 +920,6 @@ class GhostIme : InputMethodService() {
         if (copied.isNullOrBlank()) return say("Copy a long message or article first, then tap 📄.")
         runAi("📄 Reading, on this phone…", show = { reading = "📄 TL;DR\n\n" + it[0] }) {
             Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160)?.let(::listOf)
-        }
-    }
-
-    /** 🌡 How your message comes across, and a kinder version if it needs one. */
-    private fun toneCheck() {
-        val text = target() ?: return
-        runAi("🌡 Reading the tone, on this phone…") {
-            if (Prompt.tone(Llm.chat(this, Prompt.TONE, text, maxTokens = 4).orEmpty()) != true) {
-                aiNote = "🌡 Sounds fine."; null
-            } else {
-                aiNote = "🌡 This could come across as harsh. A kinder version:"
-                Llm.chat(this, Prompt.SOFTEN, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf)
-            }
         }
     }
 
@@ -1128,9 +1106,7 @@ class GhostIme : InputMethodService() {
         keys.addView(row().apply {
             addView(key("█", special = true, desc = "Redact names, numbers, emails and addresses") { act { redact() } })
             addView(key("🔥", special = true, desc = "Copy the selection to paste once") { act { burnCopy() } })
-            addView(key("🌐", special = true, desc = "On-device AI: translate English and Hindi") { act { translate() } })
             addView(key("📄", special = true, desc = "On-device AI: summarize what you copied") { act { summarize() } })
-            addView(key("🌡", special = true, desc = "On-device AI: check how your message sounds") { act { toneCheck() } })
         })
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })

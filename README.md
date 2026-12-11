@@ -57,7 +57,7 @@ Ghostboard doesn't.
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
   - **✨ Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
   - **💬** helps you answer. Copy the messages you got (one or several), tap 💬, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
-  - **🌐** translates the selection (or the whole message) between English and Hindi, **📄** gives a short TL;DR of the last thing you copied, and **🌡** warns if your message could sound harsh and offers a kinder version.
+  - **📄** gives a short TL;DR of the last thing you copied, shown only in the keyboard.
   - The keyboard can't see the chat itself: it only knows what you copied, kept in memory for 5 minutes.
   - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
   - You load the model once from a file (see [On-device AI](#on-device-ai)). The app still requests zero permissions.
@@ -113,7 +113,7 @@ The AI features use [llama.cpp](https://github.com/ggml-org/llama.cpp) (a git su
 
 Android's file picker hands the app just that one file, so no storage or internet permission is needed. Other Qwen-style (ChatML) `.gguf` models work too.
 
-What to expect from a 0.8B model, measured on an emulator: about 1 second for a sentence once the model is loaded (the first use takes a few seconds). **Fix** and **Shorter** work well. **Formal** sometimes changes who is asking. Drafting a reply from several English messages and your notes works well. Quick replies are generic, and the model can't compose Hinglish replies: it repeats the messages or answers in English. Summaries of English text are good. **Translation is weak**: Hindi to English gets the gist but can swap words (सेब, apple, came back as "vegetables"), and English to Hindi is often nonsense. **Tone check over-warns**: the model flags polite messages as harsh too, so treat it as a second look, not a judge. The model uses about 600 MB of memory while loaded and is freed when Android asks for memory back.
+What to expect from a 0.8B model, measured on an emulator: about 1 second for a sentence once the model is loaded (the first use takes a few seconds). **Fix** and **Shorter** work well. **Formal** sometimes changes who is asking. Drafting a reply from several English messages and your notes works well. Quick replies are generic, and the model can't compose Hinglish replies: it repeats the messages or answers in English. Summaries of English text are good. Translation and tone checking were tried and left out: at this size the model swapped words when translating (सेब, apple, became "vegetables") and flagged polite messages as harsh. The model uses about 600 MB of memory while loaded and is freed when Android asks for memory back.
 
 ## How ghost mode works
 
