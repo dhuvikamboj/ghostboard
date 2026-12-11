@@ -2,33 +2,35 @@ package dev.ghostboard
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
-/** Setup, privacy report, settings and per-app modes, in one scrolling screen. */
+/** The app screen: status, a place to try the keyboard, the privacy report, then settings in cards. */
 class SetupActivity : Activity() {
     private val prefs by lazy { Prefs(this) }
     private lateinit var body: LinearLayout
-    private val pad by lazy { (20 * resources.displayMetrics.density).toInt() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad * 2, pad, pad * 2) }
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(12), dp(18), dp(32)) }
         setContentView(ScrollView(this).apply {
+            setBackgroundColor(BG)
+            isVerticalScrollBarEnabled = false
             addView(body)
             // Android 15+ draws edge to edge: keep content clear of the status and navigation bars.
             setOnApplyWindowInsetsListener { v, ins ->
@@ -46,114 +48,282 @@ class SetupActivity : Activity() {
 
     private fun build() {
         body.removeAllViews()
-        text("Ghostboard", 32f, bold = true)
-        text("A keyboard that hides how you type, not just what.", 16f)
-        body.addView(EditText(this).apply {
-            hint = "Try it here"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        hero()
+        report()
+
+        section("Privacy").apply {
+            toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
+            toggle("Screen-capture shield", "Recordings and screenshots see a black box", { prefs.shield }) { prefs.shield = it }
+            toggle("Writing-style scrubber", "Evens out contractions, spellings, \"!!!\" and \"sooo\"", { prefs.scrub }) { prefs.scrub = it }
+            toggle("Clipboard history", "Last 10 copies, memory only, gone in 5 minutes", { prefs.clipHistory }) { prefs.clipHistory = it }
+            choice("Clear clipboard after", listOf("Never" to 0, "30 s" to 30, "1 min" to 60, "5 min" to 300), prefs.clipSeconds) { prefs.clipSeconds = it }
+        }
+
+        section("Keyboard").apply {
+            choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
+            choice("Layout", listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
+            slider()
+            toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
+        }
+
+        apps()
+
+        section("Tricks").apply {
+            for ((icon, t) in TIPS) item {
+                addView(label(icon, 20f, ACCENT).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
+                addView(label(t, 15f, INK), LinearLayout.LayoutParams(0, -2, 1f))
+            }
+        }
+
+        body.addView(label("No internet permission. Nothing you type leaves this phone.", 13f, DIM).apply {
+            gravity = Gravity.CENTER; setPadding(dp(24), dp(28), dp(24), 0)
+        })
+    }
+
+    // ---- top: status + try it ----
+
+    private fun hero() {
+        body.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(20), dp(4), dp(18))
+            addView(label("👻", 40f, INK).apply { setPadding(0, 0, dp(14), 0) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label("Ghostboard", 28f, INK, bold = true))
+                addView(label("Hides how you type, not just what.", 15f, DIM))
+            })
         })
 
-        // ---- setup ----
         val imm = getSystemService(InputMethodManager::class.java)
         val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
         val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
-        if (!enabled || !current) {
-            heading("Set up")
-            button("1. Enable Ghostboard" + if (enabled) " ✓" else "") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-            button("2. Switch to Ghostboard" + if (current) " ✓" else "") { imm.showInputMethodPicker() }
+        if (enabled && current) {
+            body.addView(label("●  Active keyboard", 14f, GOOD).apply {
+                background = round(GOOD and 0x00FFFFFF or 0x22000000, 99)
+                setPadding(dp(14), dp(7), dp(14), dp(7))
+            }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(14) })
+        } else {
+            card().apply {
+                pad()
+                addView(label("Two steps to start", 17f, INK, bold = true))
+                addView(label("Ghostboard needs no permissions. Android just asks you to turn it on.", 14f, DIM).apply { setPadding(0, dp(4), 0, dp(12)) })
+                addView(button(if (enabled) "✓  Enabled" else "1   Enable Ghostboard", !enabled) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) })
+                addView(button(if (current) "✓  Selected" else "2   Switch to Ghostboard", enabled && !current) { imm.showInputMethodPicker() })
+            }
         }
 
-        // ---- privacy report ----
-        heading("Privacy report")
-        val rows = listOf(
-            "keys" to "keystrokes hidden from apps",
-            "secrets" to "secrets stopped by the leak guard",
-            "wipes" to "clipboard auto-wipes",
-            "corrected" to "typos fixed, offline",
-            "scrubbed" to "words scrubbed of style",
-        )
-        for ((k, label) in rows) {
-            text("%,d  %s  ·  %,d all time".format(prefs.stat("week", k), label, prefs.stat("all", k)), 16f)
-        }
-        text("This week. Counted on this phone only.", 13f, dim = true)
-        button("Reset report") { prefs.resetStats(); build() }
-
-        // ---- settings ----
-        heading("Privacy")
-        switch("Ghost mode by default", "Words reach apps whole, with scrambled timing.", prefs.ghostDefault) { prefs.ghostDefault = it }
-        switch("Screen-capture shield", "Screen recorders and screenshots see a black box instead of your keys.", prefs.shield) { prefs.shield = it }
-        switch("Writing-style scrubber", "Evens out habits that identify you: contractions, British spellings, \"!!!\", \"sooo\", emoji skin tones.", prefs.scrub) { prefs.scrub = it }
-        switch("Clipboard history", "Last 10 copies, in memory only, gone after 5 minutes. Off in incognito.", prefs.clipHistory) { prefs.clipHistory = it }
-        text("Clear the clipboard after", 16f)
-        radio(listOf("Never" to 0, "30 s" to 30, "1 min" to 60, "5 min" to 300), prefs.clipSeconds) { prefs.clipSeconds = it }
-
-        heading("Look and feel")
-        text("Theme", 16f)
-        radio(listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
-        text("Layout", 16f)
-        radio(listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
-        val hLabel = text("Key height: ${prefs.keyHeight} dp", 16f)
-        body.addView(SeekBar(this).apply {
-            max = 24; progress = prefs.keyHeight - 40
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { prefs.keyHeight = v + 40; hLabel.text = "Key height: ${v + 40} dp" }
-                override fun onStartTrackingTouch(s: SeekBar) {}
-                override fun onStopTrackingTouch(s: SeekBar) {}
-            })
-        })
-        switch("Vibrate on key press", null, prefs.haptics) { prefs.haptics = it }
-
-        // ---- per-app ----
-        heading("Per-app modes")
-        text("Long-press the ghost in the keyboard to set this app to Ghost, Live or Incognito. " +
-            "Built in: browsers and social apps use Ghost, notes apps use Live, banking and payment apps use Incognito.", 15f, dim = true)
-        val modes = prefs.appModes()
-        if (modes.isEmpty()) text("No apps set yet.", 15f)
-        for ((pkg, mode) in modes.toSortedMap()) {
-            body.addView(LinearLayout(this).apply {
-                addView(TextView(context).apply { text = "$pkg\n$mode"; textSize = 15f }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(Button(context).apply { text = "Remove"; setOnClickListener { prefs.setAppMode(pkg, null); build() } })
-            })
-        }
-
-        // ---- help + test ----
-        heading("Tricks")
-        text("• Swipe across letters to type a word. Backspace deletes the whole swiped word.\n" +
-            "• Backspace right after an autocorrect undoes it.\n" +
-            "• Double-tap space for a period. Slide on space to move the cursor.\n" +
-            "• Long-press a letter for its number, symbol or accents. Tap shift twice for caps lock.\n" +
-            "• Long-press space to wipe everything learned (the encryption key is destroyed too).\n" +
-            "• Tap the ghost to switch ghost and live for this field.", 15f)
+        body.addView(EditText(this).apply {
+            hint = "Try it here…"
+            setTextColor(INK); setHintTextColor(DIM); textSize = 17f
+            background = round(CARD2, 16)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun text(t: String, size: Float, bold: Boolean = false, dim: Boolean = false) = TextView(this).apply {
-        text = t; textSize = size
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (dim) 0xFF9A9DA6.toInt() else 0xFFEDEDF0.toInt())
-        setPadding(0, pad / 4, 0, pad / 4)
+    // ---- privacy report ----
+
+    private fun report() {
+        heading("This week")
+        val c = card().apply { pad() }
+        c.addView(label("%,d".format(prefs.stat("week", "keys")), 44f, ACCENT, bold = true))
+        c.addView(label("keystrokes hidden from apps", 15f, INK))
+        c.addView(label("%,d all time".format(prefs.stat("all", "keys")), 13f, DIM).apply { setPadding(0, dp(2), 0, dp(16)) })
+        val tiles = listOf("secrets" to "secrets stopped", "wipes" to "clipboard wipes", "corrected" to "typos fixed", "scrubbed" to "words scrubbed")
+        for (pair in tiles.chunked(2)) c.addView(LinearLayout(this).apply {
+            for ((k, name) in pair) addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = round(CARD2, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(label("%,d".format(prefs.stat("week", k)), 24f, INK, bold = true))
+                addView(label(name, 13f, DIM))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = -dp(4); marginEnd = -dp(4) })
+        c.addView(label("Reset", 14f, ACCENT).apply {
+            setPadding(dp(4), dp(14), dp(4), 0)
+            setOnClickListener { prefs.resetStats(); build() }
+        })
+    }
+
+    // ---- per-app modes ----
+
+    private fun apps() {
+        val c = section("Per-app modes")
+        val modes = prefs.appModes()
+        c.addView(label("Long-press the ghost in the keyboard to choose a mode for the app you're in. " +
+            "Without a choice, browsers and social apps use Ghost, notes use Live, and banking uses Incognito.", 14f, DIM).apply {
+            setPadding(dp(18), dp(16), dp(18), dp(if (modes.isEmpty()) 16 else 8))
+        })
+        for ((pkg, mode) in modes.entries.sortedBy { appName(it.key) }) c.item {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(appName(pkg), 16f, INK))
+                addView(label(pkg, 12f, DIM))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            val order = listOf(Prefs.GHOST, Prefs.LIVE, Prefs.INCOGNITO)
+            addView(pill(MODE_NAMES[mode] ?: mode) { prefs.setAppMode(pkg, order[(order.indexOf(mode) + 1) % order.size]); build() })
+            addView(label("✕", 16f, DIM).apply {
+                setPadding(dp(14), dp(8), dp(4), dp(8))
+                contentDescription = "Forget ${appName(pkg)}"
+                setOnClickListener { prefs.setAppMode(pkg, null); build() }
+            })
+        }
+    }
+
+    private fun appName(pkg: String) = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
+
+    // ---- building blocks ----
+
+    private fun heading(t: String) = body.addView(label(t.uppercase(), 12f, DIM, bold = true).apply {
+        letterSpacing = 0.1f; setPadding(dp(6), dp(26), 0, dp(10))
+    })
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = round(CARD, 22)
+        clipToOutline = true
         body.addView(this)
     }
 
-    private fun heading(t: String) = text(t, 20f, bold = true).apply { setPadding(0, pad, 0, pad / 3) }
+    private fun section(t: String): LinearLayout { heading(t); return card() }
 
-    private fun button(t: String, on: () -> Unit) = body.addView(Button(this).apply { text = t; setOnClickListener { on() } })
+    private fun LinearLayout.pad() = setPadding(dp(20), dp(18), dp(20), dp(18))
 
-    @Suppress("UseSwitchCompatOrMaterialCode")
-    private fun switch(t: String, sub: String?, on: Boolean, set: (Boolean) -> Unit) {
-        body.addView(Switch(this).apply {
-            text = t; textSize = 16f; isChecked = on
-            setOnCheckedChangeListener { _: CompoundButton, v: Boolean -> set(v) }
-        })
-        if (sub != null) text(sub, 13f, dim = true)
+    /** A row in a card, with a hairline above it unless it's the first. */
+    private fun LinearLayout.item(onClick: (() -> Unit)? = null, fill: LinearLayout.() -> Unit): LinearLayout {
+        if (childCount > 0) addView(View(context).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1).apply { marginStart = dp(18) })
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(60)
+            setPadding(dp(18), dp(12), dp(14), dp(12))
+            if (onClick != null) {
+                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, ColorDrawable(-1))
+                setOnClickListener { onClick() }
+            }
+            fill()
+        }
+        addView(row)
+        return row
     }
 
-    private fun <T> radio(options: List<Pair<String, T>>, current: T, set: (T) -> Unit) {
-        body.addView(RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL
-            options.forEachIndexed { i, (label, value) ->
-                addView(RadioButton(context).apply { id = View.generateViewId(); text = label; isChecked = value == current; tag = i })
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun LinearLayout.toggle(title: String, sub: String?, get: () -> Boolean, set: (Boolean) -> Unit) {
+        val sw = Switch(context).apply {
+            isChecked = get()
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(ACCENT, 0xFFB9BCC4.toInt()))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(ACCENT and 0x00FFFFFF or 0x66000000, 0xFF3A3D45.toInt()))
+            setOnCheckedChangeListener { _, v -> set(v) }
+        }
+        item({ sw.toggle() }) {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(title, 16f, INK))
+                if (sub != null) addView(label(sub, 13f, DIM).apply { setPadding(0, dp(2), dp(8), 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(sw)
+        }
+    }
+
+    /** A title over a segmented control. */
+    private fun <T> LinearLayout.choice(title: String, options: List<Pair<String, T>>, current: T, set: (T) -> Unit) {
+        item {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.NO_GRAVITY
+            setPadding(dp(18), dp(14), dp(18), dp(16))
+            addView(label(title, 16f, INK).apply { setPadding(0, 0, 0, dp(10)) })
+            val seg = LinearLayout(context).apply { background = round(CARD2, 12); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+            fun paint(sel: T) {
+                for (i in 0 until seg.childCount) {
+                    val on = options[i].second == sel
+                    (seg.getChildAt(i) as TextView).apply {
+                        setTextColor(if (on) BG else INK)
+                        typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                        background = if (on) round(ACCENT, 10) else null
+                    }
+                }
             }
-            setOnCheckedChangeListener { g, id -> set(options[g.findViewById<View>(id).tag as Int].second) }
-        })
+            for ((name, value) in options) seg.addView(label(name, 14f, INK).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(9), 0, dp(9))
+                setOnClickListener { set(value); paint(value) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            paint(current)
+            addView(seg, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun LinearLayout.slider() {
+        lateinit var value: TextView
+        item {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.NO_GRAVITY
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+            addView(LinearLayout(context).apply {
+                addView(label("Key height", 16f, INK), LinearLayout.LayoutParams(0, -2, 1f))
+                value = label("${prefs.keyHeight} dp", 15f, DIM)
+                addView(value)
+            })
+            addView(SeekBar(context).apply {
+                max = 24; progress = prefs.keyHeight - 40
+                progressTintList = ColorStateList.valueOf(ACCENT); thumbTintList = ColorStateList.valueOf(ACCENT)
+                progressBackgroundTintList = ColorStateList.valueOf(0xFF3A3D45.toInt())
+                setPadding(0, dp(12), 0, dp(4))
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { prefs.keyHeight = v + 40; value.text = "${v + 40} dp" }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            })
+        }
+    }
+
+    private fun button(t: String, primary: Boolean, on: () -> Unit) = label(t, 16f, if (primary) BG else DIM, bold = primary).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = if (primary) round(ACCENT, 14) else round(CARD2, 14)
+        setPadding(dp(18), dp(14), dp(18), dp(14))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        isEnabled = primary
+        setOnClickListener { on() }
+    }
+
+    private fun pill(t: String, on: () -> Unit) = label(t, 13f, ACCENT, bold = true).apply {
+        background = round(CARD2, 99)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        contentDescription = "$t. Tap to change"
+        setOnClickListener { on() }
+    }
+
+    private fun label(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = t; textSize = size; setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun round(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        // Same palette as the keyboard's dark theme.
+        const val BG = 0xFF0E0F12.toInt()
+        const val CARD = 0xFF17181D.toInt()
+        const val CARD2 = 0xFF24262C.toInt()
+        const val LINE = 0xFF26282F.toInt()
+        const val INK = 0xFFEDEDF0.toInt()
+        const val DIM = 0xFF8A8D96.toInt()
+        const val ACCENT = 0xFFA4BEFF.toInt()
+        const val GOOD = 0xFF7BD88F.toInt()
+
+        val MODE_NAMES = mapOf(Prefs.GHOST to "👻 Ghost", Prefs.LIVE to "◯ Live", Prefs.INCOGNITO to "🕶 Incognito")
+
+        val TIPS = listOf(
+            "〰" to "Swipe across letters to type a word. Backspace removes the whole word.",
+            "↩" to "Backspace right after an autocorrect undoes it.",
+            "␣" to "Double-tap space for a period. Slide on space to move the cursor.",
+            "é" to "Long-press a letter for numbers, symbols and accents.",
+            "⇪" to "Tap shift twice for caps lock.",
+            "🔥" to "Long-press space to wipe everything learned, encryption key included.",
+        )
     }
 }
