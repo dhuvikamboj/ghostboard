@@ -40,6 +40,10 @@ Ghostboard doesn't.
 - **📝 Private notes.** An encrypted notepad in the keyboard (✎ → 📝). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
 - **🔏 Lock with your phone's PIN.** Optionally, the app screen (notes, shortcuts, settings) asks for your PIN, pattern or fingerprint, and hides itself from screenshots and the recent-apps view. No permission is needed for this.
 - **🔐 Encrypted learning.** Learned words, text shortcuts and notes are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
+- **█ Redact.** Select text (or nothing, for the whole message) and tap █ to black out phone numbers, emails, links, @handles, long numbers, PAN numbers, street addresses and names, keeping the length: `Call ███ █████ █████`. Names are found by capital letters, so a name at the start of a sentence is missed and other capitalised words may be blacked out.
+- **🔥 Burn after paste.** Select text and tap 🔥 to copy it for one paste: after you paste it with the keyboard's Paste, or after 60 seconds, the clipboard is wiped. It's marked sensitive, so Android hides it from its own clipboard preview, and it's never kept in history. (Pasting from the app's own menu instead can't be detected, so then it's the 60-second wipe.)
+- **🕵️ Private tabs detected.** When a browser's incognito tab (or any app) asks keyboards not to learn, Ghostboard switches to incognito and ghost mode by itself and says so in the strip.
+- **👆 Panic gesture.** Triple-tap the ghost to make everything vanish at once: the word you're typing, the clipboard and its history, and any AI answer, then the keyboard hides itself.
 - **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
 - **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. Only totals are kept, never what you typed, and they never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
@@ -53,13 +57,17 @@ Ghostboard doesn't.
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
   - **✨ Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
   - **💬** helps you answer. Copy the messages you got (one or several), tap 💬, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
+  - **🌐** translates the selection (or the whole message) between English and Hindi, **📄** gives a short TL;DR of the last thing you copied, and **🌡** warns if your message could sound harsh and offers a kinder version.
   - The keyboard can't see the chat itself: it only knows what you copied, kept in memory for 5 minutes.
   - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
   - You load the model once from a file (see [On-device AI](#on-device-ai)). The app still requests zero permissions.
 - **🌐 Hindi, Punjabi, Hinglish and Pinglish.** Turn on any mix in Languages; a language key next to ☺ switches between them. Each language has its own suggestions and learns on its own.
   - **हिन्दी:** Devanagari InScript keys (shift gives the second set of letters), a । key, and Hindi completion, prediction and autocorrect.
   - **ਪੰਜਾਬੀ:** Gurmukhi InScript keys. No open Punjabi word list was available, so it starts empty and learns from what you type.
-  - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words.
+  - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words. The strip also offers the word in its own script: type `kya` and tap `क्या`, or `ghar` and tap `ਘਰ` (about 10,000 Hindi and 7,000 Punjabi words).
+- **😀 Emoji suggestions.** Type `pizza`, `chai` or `pyaar` and a 🍕, ☕ or ❤️ chip appears. About 150 English and Hinglish words, matched on the phone.
+- **⌫ Swipe to delete words.** Slide left from backspace: the strip says how many words will go (one more every few millimetres), and letting go deletes them. Slide back to keep everything.
+- **🤪 Silly styles.** Select text and long-press **Aa** for mOcK, uwu, ƎSᴚƎΛƎᴚ and uʍop ǝpᴉsdn.
 - **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
 - **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). **Backspace right after a correction undoes it.** Contractions too: `dont` → `don't`, `im` → `I'm`.
 - **🔮 Completion and next-word prediction**, from about 6,000 bundled word pairs plus the ones you teach it, counted on the device only.
@@ -105,7 +113,7 @@ The AI features use [llama.cpp](https://github.com/ggml-org/llama.cpp) (a git su
 
 Android's file picker hands the app just that one file, so no storage or internet permission is needed. Other Qwen-style (ChatML) `.gguf` models work too.
 
-What to expect from a 0.8B model, measured on an emulator: about 1 second for a sentence once the model is loaded (the first use takes a few seconds). **Fix** and **Shorter** work well. **Formal** sometimes changes who is asking. Drafting a reply from several English messages and your notes works well. Quick replies are generic, and the model can't compose Hinglish replies: it repeats the messages or answers in English. The model uses about 600 MB of memory while loaded and is freed when Android asks for memory back.
+What to expect from a 0.8B model, measured on an emulator: about 1 second for a sentence once the model is loaded (the first use takes a few seconds). **Fix** and **Shorter** work well. **Formal** sometimes changes who is asking. Drafting a reply from several English messages and your notes works well. Quick replies are generic, and the model can't compose Hinglish replies: it repeats the messages or answers in English. Summaries of English text are good. **Translation is weak**: Hindi to English gets the gist but can swap words (सेब, apple, came back as "vegetables"), and English to Hindi is often nonsense. **Tone check over-warns**: the model flags polite messages as harsh too, so treat it as a second look, not a judge. The model uses about 600 MB of memory while loaded and is freed when Android asks for memory back.
 
 ## How ghost mode works
 
@@ -133,6 +141,7 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`CalcTest.kt`](app/src/test/java/dev/ghostboard/CalcTest.kt) covers the calculator, unit conversion and the case changer.
 - [`PromptTest.kt`](app/src/test/java/dev/ghostboard/PromptTest.kt) covers the AI prompt format and cleaning up the model's answers.
 - [`LangTest.kt`](app/src/test/java/dev/ghostboard/LangTest.kt) covers the Indic layouts and Hindi completion and correction.
+- [`FunTest.kt`](app/src/test/java/dev/ghostboard/FunTest.kt) covers redaction, silly styles and emoji words.
 - [`FancyTest.kt`](app/src/test/java/dev/ghostboard/FancyTest.kt) and [`PunctTest.kt`](app/src/test/java/dev/ghostboard/PunctTest.kt) cover fancy text and smart punctuation.
 
 ## Roadmap
@@ -152,6 +161,6 @@ The next-word pairs in `app/src/main/assets/pairs_en.txt` are counted from Engli
 
 The Hindi word list in `app/src/main/assets/words_hi.txt` is trimmed from FrequencyWords' `hi_full.txt` (same source and licence as above). Changes: kept Devanagari words seen at least twice.
 
-The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt` are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.
+The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt`, and the script lists `translit_hinglish.txt` and `translit_pinglish.txt` (the most common native spelling of each romanized word, from Dakshina's transliteration pairs), are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (`third_party/llama.cpp`) is MIT-licensed. The Qwen3.5 model is not included; it is Apache 2.0.

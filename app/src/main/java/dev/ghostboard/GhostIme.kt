@@ -2,6 +2,7 @@ package dev.ghostboard
 
 import android.app.KeyguardManager
 import android.content.ClipData
+import android.os.PersistableBundle
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.res.ColorStateList
@@ -55,6 +56,12 @@ class GhostIme : InputMethodService() {
     private val pending = StringBuilder()  // finished words waiting for their jittered commit
     private var ghost = true
     private var incognito = false          // per-app mode: ghost, and remember nothing
+    private var privateTab = false         // the app asked for no learning (a private browser tab): incognito
+    private var stripActs: List<Pair<String, () -> Unit>>? = null  // one-off strip buttons, e.g. silly text styles
+    private var ghostTaps = emptyList<Long>()  // triple-tap the ghost to vanish
+    private var burnArmed = false          // a 🔥 copy is on the clipboard: wiped after one paste or a minute
+    private var burnText: String? = null; private var burnId = 0
+    private var delSwiped = false; private var delRepeated = false
     private var shift = false
     private var capsLock = false
     private var symbols = false
@@ -87,6 +94,7 @@ class GhostIme : InputMethodService() {
     private var ask: Ask? = null
     private var notesOpen = false
     private var lang = "en"
+    private val translits = HashMap<String, Map<String, String>>()  // romanized word -> native script, per language
     private val lexes = HashMap<String, Lexicon>()   // loaded languages; lex is the one in use
     private var picked: MutableSet<Clip>? = null   // clips ticked for 💬, while the picker is open
     private var choices: List<String>? = null    // AI answers, shown in place of the keys; tap one to use it
@@ -110,9 +118,13 @@ class GhostIme : InputMethodService() {
             for (f in def.words) Lexicon.parse(asset(f)).forEach { (k, v) -> base.merge(k, v, ::maxOf) }
             val l = Lexicon(base, def.pairs?.let { Lexicon.parsePairs(asset(it)) } ?: emptyMap())
             runCatching { l.restore(Vault.read(store(id)), Vault.read(pairStore(id))) }
+            val tr = if (id == "hinglish" || id == "pinglish") runCatching {
+                asset("translit_$id.txt").lineSequence().filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+            }.getOrNull() else null
             prefs.forgetDays.takeIf { it > 0 }?.let(l::forget)
             h.post {
                 l.rows = letterRows(id); lexes[id] = l
+                tr?.let { translits[id] = it }
                 if (id == lang) { lex = l; drawStrip() }
             }
         }.start()
@@ -150,6 +162,8 @@ class GhostIme : InputMethodService() {
     private var clearing = false
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (clearing) { clearing = false; return@OnPrimaryClipChangedListener }
+        // Copying something else replaces the 🔥 copy. (Android may call this twice per copy, so compare the text.)
+        if (burnArmed && runCatching { clip.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull() != burnText) burnArmed = false
         val pc0 = runCatching { clip.primaryClip }.getOrNull()
         val sensitiveClip = Build.VERSION.SDK_INT >= 33 &&
             pc0?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
@@ -160,7 +174,7 @@ class GhostIme : InputMethodService() {
         if (secs > 0) h.postDelayed({
             if (s == clipSeq && clip.hasPrimaryClip()) { clearing = true; clip.clearPrimaryClip(); prefs.count("wipes") }
         }, secs * 1000L)
-        if (prefs.clipHistory && !incognito) runCatching {
+        if (prefs.clipHistory && !incognito && !burnArmed) runCatching {
             val pc = clip.primaryClip ?: return@runCatching
             val secret = Build.VERSION.SDK_INT >= 33 &&
                 pc.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
@@ -205,7 +219,24 @@ class GhostIme : InputMethodService() {
     private val flush = Runnable {
         if (pending.isNotEmpty()) { currentInputConnection?.commitText(pending.toString(), 1); pending.clear() }
     }
-    private val repeatDel = object : Runnable { override fun run() { del(); h.postDelayed(this, 50) } }
+    private val repeatDel = object : Runnable { override fun run() { delRepeated = true; del(); h.postDelayed(this, 50) } }
+
+    private fun deleteWords(n: Int) {
+        var left = n
+        if (word.isNotEmpty()) { word.clear(); if (!ghost) currentInputConnection?.setComposingText("", 1); left-- }
+        flushNow(); undo = null; endSwipe(); prev = null
+        val ic = currentInputConnection ?: return drawStrip()
+        if (left > 0) {
+            val t = ic.getTextBeforeCursor(2000, 0)?.toString().orEmpty()
+            var i = t.length
+            repeat(left) {
+                while (i > 0 && t[i - 1].isWhitespace()) i--
+                while (i > 0 && !t[i - 1].isWhitespace()) i--
+            }
+            ic.deleteSurroundingText(t.length - i, 0)
+        }
+        drawStrip(); autoShift()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -264,7 +295,10 @@ class GhostIme : InputMethodService() {
         val mode = prefs.modeFor(info.packageName)
         ghost = mode != Prefs.LIVE
         incognito = mode == Prefs.INCOGNITO
-        noLearn = sensitive || incognito || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        // Private browser tabs (and any app that asks) get incognito: ghost, no learning, no clipboard history.
+        privateTab = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        if (privateTab) { incognito = true; ghost = true }
+        noLearn = sensitive || incognito
         auto = !sensitive && info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
             v != InputType.TYPE_TEXT_VARIATION_URI &&
             v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
@@ -273,6 +307,7 @@ class GhostIme : InputMethodService() {
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
         ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null; picked = null
+        stripActs = null
         blur = prefs.blur
         shortcuts = runCatching { Shortcuts.load(this) }.getOrDefault(emptyMap())
         prefs.forgetDays.takeIf { it > 0 }?.let { lex?.forget(it) }
@@ -569,6 +604,14 @@ class GhostIme : InputMethodService() {
         finish(" ")
     }
 
+    /** Hinglish/Pinglish: swap the typed word for its Devanagari/Gurmukhi spelling. Not learned. */
+    private fun nativeWord(n: String) {
+        endSwipe(); word.setLength(0)
+        if (!ghost) currentInputConnection?.setComposingText("", 1)
+        prev = null
+        insert("$n ")
+    }
+
     private fun toggleGhost() {
         flushNow()
         undo = null; endSwipe()
@@ -591,6 +634,24 @@ class GhostIme : InputMethodService() {
         flash = "${next?.replaceFirstChar(Char::uppercase) ?: "Default ($mode)"} for this app."
         tick(strip)
         drawStrip()
+    }
+
+    /**
+     * Triple-tap the ghost: the keyboard disappears, the clipboard and its history are wiped, and unsent words are
+     * dropped. Learned words stay (long-press space wipes those). The first two taps toggle ghost mode twice: no change.
+     */
+    private fun vanish() {
+        h.removeCallbacks(flush)
+        word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
+        currentInputConnection?.setComposingText("", 1)
+        clearing = clip.hasPrimaryClip()
+        if (clearing) clip.clearPrimaryClip()
+        clips.clear(); burnArmed = false
+        Llm.stop()
+        ask = null; reading = null; choices = null; picked = null; notesOpen = false; tools = false; emoji = false
+        flash = null; stripActs = null; pasteAsk = null
+        render()
+        requestHideSelf(0)
     }
 
     private fun panic() {
@@ -820,27 +881,79 @@ class GhostIme : InputMethodService() {
 
     // ---- on-device AI: nothing leaves the phone ----
 
-    private fun runAi(busy: String, work: () -> List<String>?) {
+    @Volatile private var aiNote: String? = null  // shown above the AI's answers, e.g. the tone verdict
+
+    private fun runAi(busy: String, show: (List<String>) -> Unit = { choices = it }, work: () -> List<String>?) {
         if (!Llm.installed(this)) return say("Load an AI model in Ghostboard's settings first.")
+        aiNote = null
         say(busy)
         Thread {
             val out = runCatching(work).getOrNull()
             h.post {
-                if (out.isNullOrEmpty()) { choiceRange = null; say("The AI couldn't answer. Try shorter text.") }
-                else { flash = null; tools = false; choices = out; render() }
+                val note = aiNote
+                when {
+                    out == null && note != null -> { choiceRange = null; say(note) }
+                    out.isNullOrEmpty() -> { choiceRange = null; say("The AI couldn't answer. Try shorter text.") }
+                    else -> { flash = note; tools = false; show(out); render() }
+                }
             }
         }.start()
     }
 
-    private fun rewrite(system: String) {
-        if (sensitive) return say("The AI doesn't read password or number fields.")
+    /** The selection, or the whole message, and the range an answer replaces. Null (after saying why) if none. */
+    private fun target(max: Int = 1500): String? {
+        if (sensitive) { say("The AI doesn't read password or number fields."); return null }
         val et = fieldText()
         val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
         val text = sel.ifEmpty { et?.text?.toString().orEmpty() }
-        if (text.isBlank()) return say("Type or select some text first.")
-        if (text.length > 1500) return say("That's too long for the on-device AI. Select a part of it.")
+        if (text.isBlank()) { say("Type or select some text first."); return null }
+        if (text.length > max) { say("That's too long for the on-device AI. Select a part of it."); return null }
         choiceRange = if (sel.isNotEmpty() && et != null) (et.startOffset + minOf(et.selectionStart, et.selectionEnd)).let { it until it + sel.length }
             else if (et != null) 0 until text.length else null
+        return text
+    }
+
+    /** 🌐 Indian scripts to English; anything else to Hindi. */
+    private fun translate() {
+        val text = target() ?: return
+        val toEnglish = text.any { it.code in 0x0900..0x0A7F }
+        runAi("🌐 Translating, on this phone…") {
+            Llm.chat(this, if (toEnglish) Prompt.TO_ENGLISH else Prompt.TO_HINDI, text, maxTokens = (text.length * 2).coerceIn(64, 500))?.let(::listOf)
+        }
+    }
+
+    /** 📄 TL;DR of what you copied, shown in the keyboard only. */
+    private fun summarize() {
+        val copied = clips.firstOrNull()?.text
+            ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+        if (copied.isNullOrBlank()) return say("Copy a long message or article first, then tap 📄.")
+        runAi("📄 Reading, on this phone…", show = { reading = "📄 TL;DR\n\n" + it[0] }) {
+            Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160)?.let(::listOf)
+        }
+    }
+
+    /** 🌡 How your message comes across, and a kinder version if it needs one. */
+    private fun toneCheck() {
+        val text = target() ?: return
+        runAi("🌡 Reading the tone, on this phone…") {
+            if (Prompt.tone(Llm.chat(this, Prompt.TONE, text, maxTokens = 4).orEmpty()) != true) {
+                aiNote = "🌡 Sounds fine."; null
+            } else {
+                aiNote = "🌡 This could come across as harsh. A kinder version:"
+                Llm.chat(this, Prompt.SOFTEN, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf)
+            }
+        }
+    }
+
+    private fun redact() {
+        val ic = currentInputConnection ?: return
+        if (ic.getSelectedText(0).isNullOrEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: return)
+        restyle(Redact::apply)
+        say("█ Redacted. Undo restores it.")
+    }
+
+    private fun rewrite(system: String) {
+        val text = target() ?: return
         runAi("✨ Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
     }
 
@@ -904,13 +1017,35 @@ class GhostIme : InputMethodService() {
                 val ic = currentInputConnection
                 choiceRange?.let { r -> ic?.setSelection(r.first, r.last + 1) }
                 ic?.commitText(t, 1)
-                choices = null; choiceRange = null; render()
+                choices = null; choiceRange = null; flash = null; render()
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
         keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
         keys.addView(row().apply {
-            addView(key("Cancel", special = true, h = kh) { choices = null; choiceRange = null; render(); autoShift() })
+            addView(key("Cancel", special = true, h = kh) { choices = null; choiceRange = null; flash = null; render(); autoShift() })
         })
+    }
+
+    // ---- burn after paste ----
+
+    private fun burnCopy() {
+        val sel = currentInputConnection?.getSelectedText(0)?.toString()
+        if (sel.isNullOrEmpty()) return say("Select the text to copy first.")
+        burnArmed = true; burnText = sel
+        val id = ++burnId
+        clip.setPrimaryClip(ClipData.newPlainText("", sel).apply {
+            description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        })
+        h.postDelayed({ if (id == burnId) burn("🔥 A minute passed. The clipboard is wiped.") }, 60_000)
+        say("🔥 Copied. Paste it once with the keyboard's Paste; it's wiped after that, or in a minute.")
+    }
+
+    private fun burn(msg: String) {
+        if (!burnArmed) return
+        burnArmed = false
+        clearing = clip.hasPrimaryClip()
+        if (clearing) clip.clearPrimaryClip()
+        say(msg)
     }
 
     private fun insertPassword() {
@@ -943,7 +1078,7 @@ class GhostIme : InputMethodService() {
 
     private fun renderTools() {
         val kh = prefs.keyHeight
-        fun act(f: () -> Unit) { flushNow(); undo = null; endSwipe(); prev = null; f() }
+        fun act(f: () -> Unit) { flushNow(); undo = null; endSwipe(); prev = null; stripActs = null; f() }
         fun menu(id: Int) = act { currentInputConnection?.performContextMenuAction(id) }
         fun press(code: Int, meta: Int = 0) = act {
             val ic = currentInputConnection ?: return@act
@@ -974,7 +1109,11 @@ class GhostIme : InputMethodService() {
             addView(key("Redo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON) })
         })
         keys.addView(row().apply {
-            addView(key("Aa", special = true, desc = "Change case of the selection") { act { restyle(::nextCase) } })
+            addView(key("Aa", special = true, desc = "Change case of the selection. Long-press for silly styles",
+                longPress = {
+                    if (currentInputConnection?.getSelectedText(0).isNullOrEmpty()) say("Select some text first.")
+                    else { stripActs = Silly.STYLES.map { (n, f) -> n to { restyle(f) } }; drawStrip() }
+                }) { act { restyle(::nextCase) } })
             addView(key("𝓕", special = true, desc = "Fancy text: bold, italic, script and more") { act { restyle(Fancy::next) } })
             addView(key("🎲", special = true, desc = "Insert a strong password") { act { insertPassword() } })
             addView(key("📝", special = true, desc = "Private notes") { act { openNotes() } })
@@ -985,6 +1124,13 @@ class GhostIme : InputMethodService() {
             for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "✨ Fix" else name, special = true,
                 desc = "On-device AI: $name the selection or the whole message") { act { rewrite(system) } })
             addView(key("💬", special = true, desc = "On-device AI: suggest replies to the message you copied") { act { suggestReplies() } })
+        })
+        keys.addView(row().apply {
+            addView(key("█", special = true, desc = "Redact names, numbers, emails and addresses") { act { redact() } })
+            addView(key("🔥", special = true, desc = "Copy the selection to paste once") { act { burnCopy() } })
+            addView(key("🌐", special = true, desc = "On-device AI: translate English and Hindi") { act { translate() } })
+            addView(key("📄", special = true, desc = "On-device AI: summarize what you copied") { act { summarize() } })
+            addView(key("🌡", special = true, desc = "On-device AI: check how your message sounds") { act { toneCheck() } })
         })
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })
@@ -1144,21 +1290,27 @@ class GhostIme : InputMethodService() {
             strip.addView(label("📋 " + pa.replace('\n', ' '), c.ink, 1f).apply { ellipsize = TextUtils.TruncateAt.END })
             strip.addView(chip("Cancel") { pasteAsk = null; drawStrip() })
             strip.addView(chip("Paste", strong = true) {
-                pasteAsk = null; currentInputConnection?.performContextMenuAction(android.R.id.paste); drawStrip()
+                pasteAsk = null; currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                if (burnArmed) h.postDelayed({ burn("🔥 Pasted once. The clipboard is wiped.") }, 300)
+                drawStrip()
             })
             return
         }
         strip.addView(label(if (incognito) "🕶" else if (ghost) "👻" else "◯", c.accent, 0f).apply {
             textSize = 20f
             contentDescription = (if (ghost) "Ghost mode on." else "Live mode.") + " Tap to switch, long-press to set for this app"
-            setOnClickListener { toggleGhost() }
+            setOnClickListener {
+                val now = SystemClock.uptimeMillis()
+                ghostTaps = ghostTaps.filter { now - it < 700 } + now
+                if (ghostTaps.size >= 3) { ghostTaps = emptyList(); vanish() } else toggleGhost()
+            }
             setOnLongClickListener { cycleAppMode(); true }
         })
         val msg = flash
         val text = when {
             word.isNotEmpty() -> if (blur && ghost) "•".repeat(word.length) else word.toString()
             msg != null -> msg
-            incognito -> "incognito"
+            incognito -> if (privateTab) "private tab: remembering nothing" else "incognito"
             else -> if (ghost) "ghost mode" else "live mode"
         }
         strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
@@ -1169,6 +1321,10 @@ class GhostIme : InputMethodService() {
             LinearLayout.LayoutParams(-2, -1))
         when {
             accents.isNotEmpty() -> accents.forEach { a -> box.addView(chip(a) { type(a) }) }
+            stripActs != null -> {
+                stripActs!!.forEach { (t, f) -> box.addView(chip(t) { f() }) }
+                box.addView(chip("✕") { stripActs = null; drawStrip() })
+            }
             clipsOpen -> {
                 clips.forEach { cl -> box.addView(chip(Guard.mask(cl.text).replace('\n', ' ').take(24)) { clipsOpen = false; insert(cl.text) }) }
                 box.addView(chip("Clear") { clips.clear(); clipsOpen = false; drawStrip() })
@@ -1178,6 +1334,11 @@ class GhostIme : InputMethodService() {
             else -> {
                 val alts = word.isEmpty() && swipeAlts.isNotEmpty()
                 chips().forEach { (s, fix) -> box.addView(chip(s, strong = fix) { if (alts) replaceSwipe(s) else { endSwipe(); pick(s) } }) }
+                val core = word.toString().trimEnd { !it.wordChar() }
+                if (core.isNotEmpty() && auto && !sensitive) {
+                    translits[lang]?.get(core.lowercase())?.let { n -> box.addView(chip(n) { nativeWord(n) }) }
+                    EmojiWords.forWord(core)?.let { e -> box.addView(chip(e) { endSwipe(); pick(core); insert("$e ") }) }
+                }
                 if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("📋") { clipsOpen = true; drawStrip() })
             }
         }
@@ -1207,13 +1368,35 @@ class GhostIme : InputMethodService() {
         gravity = Gravity.CENTER
         background = pill(fill ?: if (special) c.key2 else c.key)
         layoutParams = LinearLayout.LayoutParams(0, dp(h), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
-        if (repeat) setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { v.isPressed = true; tick(v); del(); this@GhostIme.h.postDelayed(repeatDel, 400) }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; this@GhostIme.h.removeCallbacks(repeatDel) }
+        // Backspace: tap deletes a letter, hold repeats, slide left deletes whole words (one per ~40 dp; slide back to undo).
+        if (repeat) setOnTouchListener(object : View.OnTouchListener {
+            var x0 = 0f; var n = 0
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                val hh = this@GhostIme.h
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        x0 = e.rawX; n = 0; delSwiped = false; delRepeated = false
+                        v.isPressed = true; tick(v); hh.postDelayed(repeatDel, 400)
+                    }
+                    MotionEvent.ACTION_MOVE -> if (!delRepeated) {
+                        val k = ((x0 - e.rawX - dp(16)) / dp(40)).toInt().coerceAtLeast(0) + if (x0 - e.rawX > dp(16)) 1 else 0
+                        if (k > 0) { delSwiped = true; hh.removeCallbacks(repeatDel) }
+                        if (delSwiped && k != n) {
+                            n = k; flash = if (n == 0) "Release to keep everything" else "Release to delete $n word${if (n > 1) "s" else ""}"
+                            drawStrip()
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false; hh.removeCallbacks(repeatDel)
+                        if (e.actionMasked == MotionEvent.ACTION_UP) {
+                            if (delSwiped) { flash = null; if (n > 0) deleteWords(n) else drawStrip() }
+                            else if (!delRepeated) del()
+                        }
+                    }
+                }
+                return true
             }
-            true
-        } else setOnClickListener { v -> tick(v); on() }
+        }) else setOnClickListener { v -> tick(v); on() }
         if (!repeat && !special && fill == null && text.length == 1 && prefs.keyPopup) setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> keys.preview(v as TextView)
