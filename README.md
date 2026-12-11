@@ -14,18 +14,48 @@ Ghostboard doesn't.
 
 ## Features
 
-- **👻 Ghost mode (default).** The word you're typing stays inside the keyboard, shown in the top strip. When you press space or enter, the whole word is committed at once, after a random 40–220 ms delay and batched with any other finished words. The app gets no per-key events, so there's no rhythm to fingerprint. Tap the ghost to switch to live mode, where letters appear as you type.
-- **🛑 Leak guard.** Before a word lands in a normal text field, Ghostboard checks it. If it looks like a **card number** (Luhn-checked, including numbers typed with spaces or dashes), a **6-digit one-time code**, or a **password-like string**, a red bar appears with **Erase** and **Send** buttons. Erase removes the whole secret, including any part already in the field. The guard is off in password, number and phone fields, where secrets belong.
-- **⏳ Self-destructing clipboard.** Anything copied is cleared after 60 seconds.
-- **🔥 Panic wipe.** Long-press space to erase every word Ghostboard has learned, plus the clipboard, instantly.
+### Privacy
+
+- **👻 Ghost mode.** The word you're typing stays inside the keyboard, shown in the top strip. When you press space or enter, the whole word is committed at once, after a random 40–220 ms delay and batched with any other finished words. The app gets no per-key events, so there's no rhythm to fingerprint. Tap the ghost to switch to live mode, where letters appear as you type.
+- **🎭 Writing-style scrubber** (optional). Stylometry recognizes people by *how they write*. The scrubber evens out the habits that give you away: contractions (`don't` → `do not`), British spellings (`colour` → `color`), `!!!` and `?!?`, stretched words (`soooo` → `so`), `…` vs `...`, and emoji skin tones.
+- **🛑 Leak guard.** Before a word lands in a normal text field, Ghostboard checks it. A red bar with **Erase** and **Send** buttons appears for:
+  - **card numbers** (Luhn-checked)
+  - **IBANs** (mod-97-checked)
+  - **API keys**: OpenAI and Anthropic, GitHub, AWS, Google, Slack, and JWTs
+  - **US Social Security numbers**, **Aadhaar** numbers (Verhoeff-checked), **PAN** numbers and **UK National Insurance** numbers
+  - **street addresses**
+  - **6-digit one-time codes**
+  - **password-like strings**
+
+  Erase removes the whole secret, including any part already in the field. The guard is off in password, number and phone fields, where secrets belong.
+- **🛡 Screen-capture shield.** The keyboard window is marked secure, so screen recorders, screenshots and remote-support tools see a black box instead of your keys.
+- **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Long-press the ghost to set the mode for the app you're in.
+- **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
+- **🔐 Encrypted learning.** Learned words are stored with AES-256-GCM, using a key held in the Android Keystore.
+- **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
+- **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, typos fixed and words scrubbed. The counts never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
   ```bash
   aapt dump permissions app-debug.apk
   # package: dev.ghostboard      ← that's the whole output
   ```
-- **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). The word space will insert is highlighted in the strip. **Backspace right after a correction brings back what you typed**, and Ghostboard won't correct that word again. Contractions too: `dont` → `don't`, `im` → `I'm`.
-- **🔮 Completion and next-word prediction.** It completes the word you're typing and, between words, predicts the next one. Predictions work from day one using about 6,000 bundled word pairs ("want" → "to", "I" → "don't / think / know"). After that, *your* own pairs ("see" → "you") take priority. They're counted on the device and never sent anywhere.
-- **🧠 Local learning only.** Everything learned is stored in app-private, no-backup storage, and the panic wipe erases it. Learning is off in password fields and incognito fields (`IME_FLAG_NO_PERSONALIZED_LEARNING`). Autocorrect is off in password, email and URL fields.
+
+### Typing
+
+- **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
+- **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). **Backspace right after a correction undoes it.** Contractions too: `dont` → `don't`, `im` → `I'm`.
+- **🔮 Completion and next-word prediction**, from about 6,000 bundled word pairs plus the ones you teach it, counted on the device only.
+- **Everyday basics:**
+  - auto-capitalization at sentence start, and caps lock (tap shift twice)
+  - double-tap space for ". "
+  - slide on space to move the cursor
+  - long-press keys for numbers, symbols and accents (é, ñ, ß)
+  - an emoji panel with recents
+- **🎨 Settings:**
+  - System, light, dark and black (OLED) themes
+  - QWERTY, QWERTZ and AZERTY layouts
+  - key height
+  - vibration on key press
 - **Zero dependencies.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home.
 
 ## Install
@@ -56,16 +86,16 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 ./gradlew testDebugUnitTest
 ```
 
-[`GuardTest.kt`](app/src/test/java/dev/ghostboard/GuardTest.kt) covers the leak detectors: cards, one-time codes, passwords and plain text that should pass. [`LexiconTest.kt`](app/src/test/java/dev/ghostboard/LexiconTest.kt) covers autocorrect, completion, prediction and saving what was learned.
+- [`GuardTest.kt`](app/src/test/java/dev/ghostboard/GuardTest.kt) covers every leak detector, plus plain text that should pass.
+- [`LexiconTest.kt`](app/src/test/java/dev/ghostboard/LexiconTest.kt) covers autocorrect, completion, prediction and saving what was learned.
+- [`SwipeTest.kt`](app/src/test/java/dev/ghostboard/SwipeTest.kt) decodes 50 deliberately sloppy synthetic swipes. It requires at least 90% of them to come out right first time, and every one to appear among the alternatives.
+- [`ScrubTest.kt`](app/src/test/java/dev/ghostboard/ScrubTest.kt) covers the writing-style scrubber.
 
 ## Roadmap
 
-- [x] Autocorrect and next-word prediction
-- [ ] Swipe typing
-- [ ] Encrypted learned-words store (Android Keystore)
-- [ ] Address detection in the leak guard
-- [ ] Auto-capitalization at sentence start
-- [ ] More layouts and languages
+- [ ] Dictionaries for more languages (the layouts are there; the word lists are not)
+- [ ] Long-press popups drawn over the key, instead of choices in the strip
+- [ ] A faster swipe index for very large vocabularies
 
 ## License
 

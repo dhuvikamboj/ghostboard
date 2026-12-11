@@ -11,10 +11,21 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     private val sorted = base.keys.sorted()
     private val top = base.entries.sortedByDescending { it.value }.take(20).map { it.key }
 
+    /** Letter rows of the active layout, for the adjacent-key typo bonus. */
+    var rows: List<String> = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        set(v) { field = v; near = nearOf(v) }
+    private var near = nearOf(rows)
+
     val user = HashMap<String, Int>()                    // word -> times typed
     val pairs = HashMap<String, HashMap<String, Int>>()  // previous word (or START) -> next word -> times
 
     fun known(w: String) = w in freq || w in user
+
+    /** Every word swipe typing may produce. */
+    fun vocab(): Sequence<String> = freq.keys.asSequence() + user.keys.asSequence().filter { it !in freq }
+
+    /** How likely [w] is here, before looking at what was typed. */
+    fun prior(w: String, prev: String?) = score(w, prev)
 
     private fun score(w: String, prev: String?): Double {
         val p = prev ?: START
@@ -39,6 +50,12 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         }
         val penalty = if (near.isEmpty()) 3.0 else 0.0
         return cands.maxByOrNull { score(it, prev) + keyBonus(w, it) - penalty }?.let { matchCase(typed, it) }
+    }
+
+    private fun keyBonus(typed: String, cand: String): Double {
+        if (typed.length != cand.length) return 0.0
+        val diff = typed.indices.filter { typed[it] != cand[it] }
+        return if (diff.size == 1 && cand[diff[0]] in near[typed[diff[0]]].orEmpty()) 2.0 else 0.0
     }
 
     /** Words starting with [prefix], best first. */
@@ -112,23 +129,15 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
             "whats" to "what's", "theres" to "there's", "shes" to "she's", "lets" to "let's",
         ).toMap()
 
-        private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-
-        /** Keys physically next to each other (staggered QWERTY), for fat-finger substitutions. */
-        private val NEAR: Map<Char, Set<Char>> = buildMap {
-            for ((r, row) in ROWS.withIndex()) for ((c, ch) in row.withIndex()) {
+        /** Keys physically next to each other on a staggered layout, for fat-finger substitutions. */
+        private fun nearOf(rows: List<String>): Map<Char, Set<Char>> = buildMap {
+            for ((r, row) in rows.withIndex()) for ((c, ch) in row.withIndex()) {
                 put(ch, buildSet {
                     row.getOrNull(c - 1)?.let(::add); row.getOrNull(c + 1)?.let(::add)
-                    ROWS.getOrNull(r - 1)?.let { up -> up.getOrNull(c)?.let(::add); up.getOrNull(c + 1)?.let(::add) }
-                    ROWS.getOrNull(r + 1)?.let { dn -> dn.getOrNull(c - 1)?.let(::add); dn.getOrNull(c)?.let(::add) }
+                    rows.getOrNull(r - 1)?.let { up -> up.getOrNull(c)?.let(::add); up.getOrNull(c + 1)?.let(::add) }
+                    rows.getOrNull(r + 1)?.let { dn -> dn.getOrNull(c - 1)?.let(::add); dn.getOrNull(c)?.let(::add) }
                 })
             }
-        }
-
-        private fun keyBonus(typed: String, cand: String): Double {
-            if (typed.length != cand.length) return 0.0
-            val diff = typed.indices.filter { typed[it] != cand[it] }
-            return if (diff.size == 1 && cand[diff[0]] in NEAR[typed[diff[0]]].orEmpty()) 2.0 else 0.0
         }
 
         private fun edits1(w: String): Set<String> = buildSet {

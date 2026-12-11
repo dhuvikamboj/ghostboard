@@ -1,13 +1,19 @@
 package dev.ghostboard
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -15,10 +21,17 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
@@ -28,35 +41,76 @@ import kotlin.random.Random
  */
 class GhostIme : InputMethodService() {
     private val h = Handler(Looper.getMainLooper())
+    private val prefs by lazy { Prefs(this) }
+    private var c = DARK                   // colours of the current theme
+
     private val word = StringBuilder()     // word being typed; never in the app until finished
     private val pending = StringBuilder()  // finished words waiting for their jittered commit
     private var ghost = true
+    private var incognito = false          // per-app mode: ghost, and remember nothing
     private var shift = false
+    private var capsLock = false
     private var symbols = false
+    private var emoji = false              // emoji panel instead of keys
+    private var emojiTab = 0
     private var sensitive = false          // password / number field: no guard, no correction, no learning
-    private var noLearn = false            // incognito field: correct, but remember nothing
+    private var noLearn = false            // incognito: correct, but remember nothing
     private var auto = false               // autocorrect allowed in this field
     private var hold: Guard.Hit? = null
     private var onRelease: () -> Unit = {}
     private var flash: String? = null
+    private var lastSpaceAt = 0L
+    private var hiddenKeys = 0             // for the privacy report, saved when the field closes
 
     @Volatile private var lex: Lexicon? = null  // loads off the main thread
     private var prev: String? = null            // previous word, for prediction; null at sentence start
     private var undo: Pair<String, String>? = null  // (what you typed, what autocorrect inserted)
     private var skip: String? = null            // word the user reverted: don't correct it again
+    private var lastSwipe: String? = null       // text the last swipe inserted, word + space
+    private var swipePrev: String? = null       // prev before that swipe, to restore on replace
+    private var swipeAlts: List<String> = emptyList()
+    private var accents: List<String> = emptyList()  // long-press choices shown in the strip
+    private var clipsOpen = false
 
-    // ponytail: plain-text learned words in app-private no-backup storage. Encrypt with Keystore if threat model needs it.
     private val store by lazy { File(noBackupFilesDir, "words.txt") }
     private val pairStore by lazy { File(noBackupFilesDir, "pairs.txt") }
 
+    private lateinit var root: LinearLayout
     private lateinit var strip: LinearLayout
-    private lateinit var keys: LinearLayout
+    private lateinit var keys: SwipeLayer
 
+    // ---- clipboard: auto-clear and a private, memory-only history ----
+
+    private data class Clip(val text: String, val at: Long)
+    private val clips = ArrayList<Clip>()
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private var clipSeq = 0
+    private var clearing = false
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (clearing) { clearing = false; return@OnPrimaryClipChangedListener }
         val s = ++clipSeq
-        h.postDelayed({ if (s == clipSeq && clip.hasPrimaryClip()) clip.clearPrimaryClip() }, 60_000)
+        val secs = prefs.clipSeconds
+        if (secs > 0) h.postDelayed({
+            if (s == clipSeq && clip.hasPrimaryClip()) { clearing = true; clip.clearPrimaryClip(); prefs.count("wipes") }
+        }, secs * 1000L)
+        if (prefs.clipHistory && !incognito) runCatching {
+            val pc = clip.primaryClip ?: return@runCatching
+            val secret = Build.VERSION.SDK_INT >= 33 &&
+                pc.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+            val t = pc.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            if (!secret && t.isNotEmpty() && Guard.scan(t) == null) {
+                clips.removeAll { it.text == t }
+                clips.add(0, Clip(t, SystemClock.uptimeMillis()))
+                while (clips.size > 10) clips.removeAt(clips.size - 1)
+                h.postDelayed(::expireClips, CLIP_TTL + 1000)
+                drawStrip()
+            }
+        }
+    }
+
+    private fun expireClips() {
+        val now = SystemClock.uptimeMillis()
+        if (clips.removeAll { now - it.at > CLIP_TTL }) drawStrip()
     }
 
     private val flush = Runnable {
@@ -69,13 +123,8 @@ class GhostIme : InputMethodService() {
         Thread {
             fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
             val l = Lexicon(Lexicon.parse(asset("words_en.txt")), Lexicon.parsePairs(asset("pairs_en.txt")))
-            runCatching {
-                l.restore(
-                    if (store.exists()) store.readText() else "",
-                    if (pairStore.exists()) pairStore.readText() else "",
-                )
-            }
-            h.post { lex = l; drawStrip() }
+            runCatching { l.restore(Vault.read(store), Vault.read(pairStore)) }
+            h.post { l.rows = rows().map { r -> r.filter(Char::isLetter) }; lex = l; drawStrip() }
         }.start()
         clip.addPrimaryClipChangedListener(clipListener)
     }
@@ -90,56 +139,69 @@ class GhostIme : InputMethodService() {
 
     override fun onCreateInputView(): View {
         strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
-        keys = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        return LinearLayout(this).apply {
+        keys = SwipeLayer()
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
             setPadding(dp(3), dp(2), dp(3), dp(8))
             addView(strip, LinearLayout.LayoutParams(-1, dp(46)))
             addView(keys)
             // Android 15+ draws the IME under the nav bar; keep keys above it.
             setOnApplyWindowInsetsListener { v, ins ->
-                val bottom = if (android.os.Build.VERSION.SDK_INT >= 30)
-                    ins.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                val bottom = if (Build.VERSION.SDK_INT >= 30) ins.getInsets(WindowInsets.Type.navigationBars()).bottom
                 else @Suppress("DEPRECATION") ins.systemWindowInsetBottom
                 v.setPadding(dp(3), dp(2), dp(3), dp(8) + bottom)
                 ins
             }
-        }.also { render() }
+        }
+        applyTheme()
+        return root
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // Screen-capture shield: recorders, screenshots and remote-support tools see a black box, not your keys.
+        window.window?.let { w ->
+            if (prefs.shield) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val v = info.inputType and InputType.TYPE_MASK_VARIATION
         sensitive = cls != InputType.TYPE_CLASS_TEXT ||
             v == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
             v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
             v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-        noLearn = sensitive || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        val mode = prefs.modeFor(info.packageName)
+        ghost = mode != Prefs.LIVE
+        incognito = mode == Prefs.INCOGNITO
+        noLearn = sensitive || incognito || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         auto = !sensitive && info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
             v != InputType.TYPE_TEXT_VARIATION_URI &&
             v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
             v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
-        word.clear(); pending.clear(); hold = null; flash = null; shift = false
-        prev = null; undo = null; skip = null
-        render()
+        word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
+        emoji = false; accents = emptyList(); clipsOpen = false
+        prev = null; undo = null; skip = null; endSwipe()
+        lex?.rows = rows().map { r -> r.filter(Char::isLetter) }
+        applyTheme()
+        autoShift()
     }
 
     override fun onFinishInputView(finishing: Boolean) {
         flushNow()
         save()
+        prefs.count("keys", hiddenKeys); hiddenKeys = 0
         super.onFinishInputView(finishing)
     }
 
     // ---- typing ----
 
-    private fun type(c: String) {
+    private fun type(ch: String) {
         if (hold != null) return
-        flash = null; undo = null
-        word.append(if (shift) c.uppercase() else c)
-        if (shift) { shift = false; render() } else update()
+        flash = null; undo = null; accents = emptyList(); clipsOpen = false; endSwipe()
+        word.append(if (shift || capsLock) ch.uppercase() else ch)
+        if (ghost) hiddenKeys++
+        if (shift && !capsLock) { shift = false; render() } else update()
     }
 
     private fun update() {
@@ -148,29 +210,55 @@ class GhostIme : InputMethodService() {
     }
 
     private fun del() {
+        accents = emptyList()
         when {
             hold != null -> return
             word.isNotEmpty() -> { word.setLength(word.length - 1); update() }
+            lastSwipe != null -> {  // backspace after a swipe deletes the whole word
+                unsend(lastSwipe!!.length); prev = swipePrev; endSwipe(); drawStrip()
+            }
             undo != null -> revert()
             pending.isNotEmpty() -> { pending.setLength(pending.length - 1); drawStrip() }
             else -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
+        if (word.isEmpty()) autoShift()
+    }
+
+    /** Space, with double-tap for ". " */
+    private fun space() {
+        val now = SystemClock.uptimeMillis()
+        if (word.isEmpty() && auto && now - lastSpaceAt < 700) {
+            val t = textBefore()
+            if (t.length >= 2 && t.last() == ' ' && t[t.length - 2].isLetterOrDigit()) {
+                unsend(1); undo = null; endSwipe(); send(". "); prev = null; lastSpaceAt = 0
+                autoShift()
+                return
+            }
+        }
+        lastSpaceAt = now
+        finish(" ")
     }
 
     /** Finish the current word with [sep]. The leak guard may hold it until the user decides. */
     private fun finish(sep: String, then: () -> Unit = {}) {
         if (hold != null) return
+        accents = emptyList()
         val typed = word.toString()
         val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
         val tail = typed.substring(core.length)
         val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
-        val w = (fix ?: core) + tail
+        var w = (fix ?: core) + tail
+        if (prefs.scrub && !sensitive && w.isNotEmpty()) {
+            val l = lex
+            val s = Scrub.word(w) { l?.known(it) ?: true }
+            if (s != w) { w = s; prefs.count("scrubbed") }
+        }
         skip = null
         if (!sensitive && w.isNotEmpty()) {
-            val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            val hit = Guard.scan(if (ghost) before + pending + w else before)
+            val hit = Guard.scan(if (ghost) textBefore() + w else textBefore())  // live: the word is already in the app
             if (hit != null) {
                 hold = hit
+                prefs.count("secrets")
                 onRelease = { commitWord(typed, fix ?: core, w, sep, fix != null); then() }
                 drawStrip()
                 return
@@ -183,25 +271,88 @@ class GhostIme : InputMethodService() {
     private fun commitWord(typed: String, final: String, w: String, sep: String, corrected: Boolean) {
         if (final.isNotEmpty()) {
             if (!noLearn) lex?.learn(prev, final)
-            prev = if (w.drop(final.length).any { it in ".!?" }) null else final.lowercase()
+            val last = w.trimEnd { !it.isLetterOrDigit() && it != '\'' }.substringAfterLast(' ')
+            prev = if (w.drop(w.trimEnd { !it.isLetterOrDigit() && it != '\'' }.length).any { it in ".!?" }) null else last.lowercase()
         }
+        if (corrected) prefs.count("corrected")
         send(w + sep)
         undo = if (corrected) typed to (w + sep) else null
+        autoShift()
     }
 
     /** Backspace right after an autocorrect: put back exactly what was typed. */
     private fun revert() {
         val (typed, inserted) = undo ?: return
         undo = null
-        var n = inserted.length
-        val k = minOf(n, pending.length)
-        pending.setLength(pending.length - k)
-        n -= k
-        if (n > 0) currentInputConnection?.deleteSurroundingText(n, 0)
+        unsend(inserted.length)
         word.append(typed)
         skip = typed
         update()
     }
+
+    /** Take back the last [len] chars sent: unsent ones first, then what the app already has. */
+    private fun unsend(len: Int) {
+        val k = minOf(len, pending.length)
+        pending.setLength(pending.length - k)
+        if (len > k) currentInputConnection?.deleteSurroundingText(len - k, 0)
+    }
+
+    /** What the app has before the cursor, plus what is still waiting to be sent. */
+    private fun textBefore(): String {
+        val t = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        return if (ghost) t + pending else t
+    }
+
+    /** Turn shift on at the start of a sentence, if the field asks for it. */
+    private fun autoShift() {
+        if (capsLock || symbols || emoji || !::keys.isInitialized) return
+        val f = currentInputEditorInfo?.inputType ?: return
+        val t = textBefore()
+        val want = when {
+            word.isNotEmpty() -> false
+            f and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0 -> true
+            f and InputType.TYPE_TEXT_FLAG_CAP_WORDS != 0 -> t.isEmpty() || t.last().isWhitespace()
+            f and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0 -> sentenceStart(t)
+            else -> false
+        }
+        if (want != shift) { shift = want; render() }
+    }
+
+    // ---- swipe ----
+
+    private fun onSwipe(path: List<Swipe.P>, centers: Map<Char, Swipe.P>) {
+        val l = lex ?: return
+        if (hold != null) return
+        if (word.isNotEmpty()) finish(" ")
+        if (hold != null) return
+        val found = Swipe.decode(path, centers, l.vocab(), { l.prior(it, prev) }).map {
+            when { capsLock -> it.uppercase(); shift -> it.replaceFirstChar(Char::uppercase); else -> it }
+        }
+        if (shift && !capsLock) { shift = false; render() }
+        if (found.isEmpty()) { flash = "No word matches that swipe."; drawStrip(); return }
+        if (ghost) hiddenKeys += found[0].length
+        commitSwipe(found[0], found.drop(1))
+    }
+
+    private fun commitSwipe(w: String, alts: List<String>) {
+        flash = null; undo = null
+        swipePrev = prev
+        word.append(w); skip = w
+        finish(" ")
+        lastSwipe = "$w "
+        swipeAlts = alts
+        drawStrip()
+    }
+
+    /** Tap an alternative: swap it in for the swiped word. */
+    private fun replaceSwipe(s: String) {
+        val last = lastSwipe ?: return
+        unsend(last.length)
+        prev = swipePrev
+        commitSwipe(s, (listOf(last.trim()) + swipeAlts - s).take(3))
+    }
+
+    private fun endSwipe() { lastSwipe = null; swipeAlts = emptyList() }
 
     private fun send(t: String) {
         word.clear()
@@ -221,8 +372,18 @@ class GhostIme : InputMethodService() {
     }
 
     private fun enter() = finish("") {
-        flushNow(); undo = null; prev = null
+        flushNow(); undo = null; prev = null; endSwipe()
         if (!sendDefaultEditorAction(true)) sendKeyChar('\n')
+        autoShift()
+    }
+
+    /** Insert text that isn't a word: emoji, a pasted clip. */
+    private fun insert(t: String) {
+        if (hold != null) return
+        if (word.isNotEmpty()) finish("")
+        if (hold != null) return
+        undo = null; endSwipe()
+        send(if (prefs.scrub) Scrub.word(t) else t)
     }
 
     private fun release(keep: Boolean) {
@@ -230,13 +391,10 @@ class GhostIme : InputMethodService() {
         hold = null
         if (keep) { onRelease(); return }
         // Erase the secret: the word in the keyboard, then unsent words, then what the app already has.
-        var n = hit.len - word.length
+        val n = hit.len - word.length
         word.clear()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
-        val k = minOf(n, pending.length)
-        pending.setLength(pending.length - k)
-        n -= k
-        if (n > 0) currentInputConnection?.deleteSurroundingText(n, 0)
+        unsend(n)
         flash = "Erased the ${hit.kind}."
         drawStrip()
     }
@@ -251,19 +409,37 @@ class GhostIme : InputMethodService() {
 
     private fun toggleGhost() {
         flushNow()
-        undo = null
+        undo = null; endSwipe()
         ghost = !ghost
         flash = if (ghost) "Ghost on: words leave whole, timing scrambled." else "Live: letters appear as you type."
         drawStrip()
     }
 
+    /** Long-press the ghost: cycle this app's remembered mode. */
+    private fun cycleAppMode() {
+        val pkg = currentInputEditorInfo?.packageName ?: return
+        val order = listOf(null, Prefs.GHOST, Prefs.LIVE, Prefs.INCOGNITO)
+        val next = order[(order.indexOf(prefs.appModes()[pkg]) + 1) % order.size]
+        prefs.setAppMode(pkg, next)
+        flushNow()
+        val mode = prefs.modeFor(pkg)
+        ghost = mode != Prefs.LIVE
+        incognito = mode == Prefs.INCOGNITO
+        noLearn = sensitive || incognito
+        flash = "${next?.replaceFirstChar(Char::uppercase) ?: "Default ($mode)"} for this app."
+        tick(strip)
+        drawStrip()
+    }
+
     private fun panic() {
-        lex?.wipe(); store.delete(); pairStore.delete()
-        if (clip.hasPrimaryClip()) clip.clearPrimaryClip()
+        lex?.wipe(); store.delete(); pairStore.delete(); Vault.shred()
+        clearing = clip.hasPrimaryClip()
+        if (clearing) clip.clearPrimaryClip()
+        clips.clear(); prefs.recentEmoji = emptyList()
         h.removeCallbacks(flush)
-        word.clear(); pending.clear(); hold = null; undo = null; prev = null
+        word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
-        flash = "Wiped. Learned words and clipboard are gone."
+        flash = "Wiped. Learned words, key, clipboard and history are gone."
         keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         drawStrip()
     }
@@ -274,6 +450,7 @@ class GhostIme : InputMethodService() {
     private fun chips(): List<Pair<String, Boolean>> {
         val l = lex ?: return emptyList()
         if (!auto) return emptyList()
+        if (word.isEmpty() && swipeAlts.isNotEmpty()) return swipeAlts.map { it to false }
         if (word.isEmpty()) return l.predict(prev).map { it to false }
         val typed = word.toString()
         val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
@@ -286,89 +463,210 @@ class GhostIme : InputMethodService() {
     private fun save() = runCatching {
         val l = lex ?: return@runCatching
         if (l.user.isEmpty()) { store.delete(); pairStore.delete() }
-        else { store.writeText(l.dumpUser()); pairStore.writeText(l.dumpPairs()) }
+        else { Vault.write(store, l.dumpUser()); Vault.write(pairStore, l.dumpPairs()) }
     }
 
     // ---- views ----
 
+    private fun rows() = LAYOUTS[prefs.layout] ?: LAYOUTS.getValue("qwerty")
+
+    private fun applyTheme() {
+        c = when (prefs.theme) { "oled" -> OLED; else -> if (prefs.dark()) DARK else LIGHT }
+        if (::root.isInitialized) root.setBackgroundColor(c.bg)
+        render()
+    }
+
     private fun render() {
         if (!::keys.isInitialized) return
         keys.removeAllViews()
-        for ((i, line) in (if (symbols) SYMS else LETTERS).withIndex()) {
+        if (emoji) { renderEmoji(); drawStrip(); return }
+        val kh = prefs.keyHeight
+        for ((i, line) in (if (symbols) SYMS else rows()).withIndex()) {
             val r = row()
-            if (i == 1 && !symbols) r.setPadding(dp(18), 0, dp(18), 0)
+            if (i == 1 && !symbols && line.length == 9) r.setPadding(dp(18), 0, dp(18), 0)
             for (ch in line) {
                 val s = ch.toString()
                 r.addView(when (s) {
-                    "⇧" -> key(if (shift) "⬆" else "⇧", 1.5f, special = true, desc = "Shift") { shift = !shift; render() }
+                    "⇧" -> key(if (capsLock) "⇪" else if (shift) "⬆" else "⇧", 1.5f, special = true,
+                        desc = if (capsLock) "Caps lock on" else "Shift") { shiftTap() }
                     "⌫" -> key("⌫", 1.5f, special = true, desc = "Delete", repeat = true) {}
-                    else -> key(if (shift) s.uppercase() else s) { type(s) }
+                    else -> key(if (shift || capsLock) s.uppercase() else s, h = kh,
+                        longPress = ALTS[ch]?.let { { longPress(it) } }) { type(s) }
+                        .apply { if (!symbols && ch.isLetter()) tag = s }
                 })
             }
             keys.addView(r)
         }
-        keys.addView(row().apply {
-            addView(key(if (symbols) "ABC" else "?123", 1.5f, special = true) { symbols = !symbols; render() })
-            addView(key(",") { type(",") })
-            addView(key("space", 5f, desc = "Space. Long-press to wipe", longPress = ::panic) { finish(" ") })
-            addView(key(".") { type(".") })
-            addView(key("⏎", 1.5f, fill = ACCENT, desc = "Enter") { enter() })
-        })
+        keys.addView(bottomRow(kh))
         drawStrip()
+    }
+
+    private fun bottomRow(kh: Int) = row().apply {
+        addView(key(if (symbols) "ABC" else "?123", 1.5f, special = true, h = kh) { symbols = !symbols; render(); autoShift() })
+        addView(key("☺", special = true, h = kh, desc = "Emoji") { emoji = true; render() })
+        addView(key(",", h = kh) { type(",") })
+        addView(spaceKey(kh))
+        addView(key(".", h = kh) { type(".") })
+        addView(key("⏎", 1.5f, fill = c.accent, h = kh, desc = "Enter") { enter() })
+    }
+
+    private fun shiftTap() {
+        when {
+            capsLock -> { capsLock = false; shift = false }
+            shift -> capsLock = true
+            else -> shift = true
+        }
+        render()
+    }
+
+    /** One alternative types straight away; several show in the strip. */
+    private fun longPress(alts: String) {
+        val list = splitChars(alts).map { if (shift || capsLock) it.uppercase() else it }
+        if (list.size == 1) type(list[0]) else { accents = list; drawStrip() }
+    }
+
+    /** Space: tap for space, double-tap for ". ", slide to move the cursor, long-press to wipe. */
+    private fun spaceKey(kh: Int) = key("space", 4f, h = kh, desc = "Space. Slide to move the cursor, long-press to wipe") {}.apply {
+        var x0 = 0f; var moved = 0; var sliding = false; var longFired = false
+        val lp = Runnable { longFired = true; panic() }
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = e.x; moved = 0; sliding = false; longFired = false
+                    v.isPressed = true; tick(v); h.postDelayed(lp, 700)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!sliding && abs(e.x - x0) > dp(14)) {
+                        sliding = true; h.removeCallbacks(lp); flushNow(); undo = null; endSwipe(); prev = null
+                    }
+                    if (sliding) {
+                        val steps = ((e.x - x0) / dp(11)).toInt()
+                        val d = steps - moved
+                        repeat(abs(d)) { sendDownUpKeyEvents(if (d > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT) }
+                        moved = steps
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false; h.removeCallbacks(lp)
+                    if (!sliding && !longFired) space()
+                    if (sliding) autoShift()
+                }
+                MotionEvent.ACTION_CANCEL -> { v.isPressed = false; h.removeCallbacks(lp) }
+            }
+            true
+        }
+    }
+
+    private fun renderEmoji() {
+        val kh = prefs.keyHeight
+        val recent = prefs.recentEmoji
+        val groups = (if (recent.isNotEmpty()) listOf("🕘" to recent) else emptyList()) + Emoji.GROUPS
+        emojiTab = emojiTab.coerceIn(0, groups.size - 1)
+        keys.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row().apply {
+                groups.forEachIndexed { i, (icon, _) ->
+                    addView(TextView(context).apply {
+                        text = icon; textSize = 20f; gravity = Gravity.CENTER
+                        setPadding(dp(12), dp(6), dp(12), dp(6))
+                        if (i == emojiTab) background = pill(c.key2)
+                        setOnClickListener { emojiTab = i; render() }
+                    })
+                }
+            })
+        })
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        groups[emojiTab].second.chunked(8).forEach { line ->
+            grid.addView(row().apply {
+                line.forEach { e ->
+                    addView(TextView(context).apply {
+                        text = e; textSize = 26f; gravity = Gravity.CENTER
+                        background = pill(c.bg)
+                        layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                        setOnClickListener {
+                            tick(it); insert(e)
+                            if (!incognito) prefs.recentEmoji = listOf(e) + (prefs.recentEmoji - e)
+                        }
+                    })
+                }
+                repeat(8 - line.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
+            })
+        }
+        keys.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8) - 44)))
+        keys.addView(row().apply {
+            addView(key("ABC", 1.5f, special = true, h = kh) { emoji = false; render(); autoShift() })
+            addView(spaceKey(kh))
+            addView(key("⌫", 1.5f, special = true, h = kh, desc = "Delete", repeat = true) {})
+        })
     }
 
     private fun drawStrip() {
         if (!::strip.isInitialized) return
         strip.removeAllViews()
         val hit = hold
-        strip.setBackgroundColor(if (hit != null) WARN else BG)
+        strip.setBackgroundColor(if (hit != null) c.warn else c.bg)
         if (hit != null) {
-            strip.addView(label("Looks like a ${hit.kind}.", INK, 1f))
+            strip.addView(label("Looks like a ${hit.kind}.", 0xFFFFFFFF.toInt(), 1f))
             strip.addView(chip("Erase") { release(false) })
             strip.addView(chip("Send") { release(true) })
             return
         }
-        strip.addView(label(if (ghost) "👻" else "◯", ACCENT, 0f).apply {
+        strip.addView(label(if (incognito) "🕶" else if (ghost) "👻" else "◯", c.accent, 0f).apply {
             textSize = 20f
-            contentDescription = if (ghost) "Ghost mode on. Tap to switch to live" else "Live mode. Tap for ghost mode"
+            contentDescription = (if (ghost) "Ghost mode on." else "Live mode.") + " Tap to switch, long-press to set for this app"
             setOnClickListener { toggleGhost() }
+            setOnLongClickListener { cycleAppMode(); true }
         })
         val msg = flash
         val text = when {
             word.isNotEmpty() -> word.toString()
             msg != null -> msg
+            incognito -> "incognito"
             else -> if (ghost) "ghost mode" else "live mode"
         }
-        strip.addView(label(text, if (word.isEmpty()) DIM else INK, 1f).apply {
-            if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f }
+        strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
+            if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72) }
         })
-        if (msg != null && word.isEmpty()) return
-        chips().forEach { (s, fix) -> strip.addView(chip(s, strong = fix) { pick(s) }) }
+        val box = row()
+        strip.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(box) },
+            LinearLayout.LayoutParams(-2, -1))
+        when {
+            accents.isNotEmpty() -> accents.forEach { a -> box.addView(chip(a) { type(a) }) }
+            clipsOpen -> {
+                clips.forEach { cl -> box.addView(chip(cl.text.replace('\n', ' ').take(24)) { clipsOpen = false; insert(cl.text) }) }
+                box.addView(chip("Clear") { clips.clear(); clipsOpen = false; drawStrip() })
+            }
+            msg != null && word.isEmpty() -> {}
+            else -> {
+                val alts = word.isEmpty() && swipeAlts.isNotEmpty()
+                chips().forEach { (s, fix) -> box.addView(chip(s, strong = fix) { if (alts) replaceSwipe(s) else { endSwipe(); pick(s) } }) }
+                if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("📋") { clipsOpen = true; drawStrip() })
+            }
+        }
     }
 
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
+    private fun tick(v: View) { if (prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+
     private fun key(
         text: String, weight: Float = 1f, special: Boolean = false, fill: Int? = null, desc: String? = null,
-        repeat: Boolean = false, longPress: (() -> Unit)? = null, on: () -> Unit,
+        repeat: Boolean = false, h: Int = prefs.keyHeight, longPress: (() -> Unit)? = null, on: () -> Unit,
     ) = TextView(this).apply {
         this.text = text
         contentDescription = desc
-        setTextColor(if (fill != null) BG else INK)
+        setTextColor(if (fill != null) c.onAccent else c.ink)
         textSize = if (text.length > 1 && text != "⌫") 15f else 22f
         gravity = Gravity.CENTER
-        background = pill(fill ?: if (special) KEY2 else KEY)
-        layoutParams = LinearLayout.LayoutParams(0, dp(50), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
+        background = pill(fill ?: if (special) c.key2 else c.key)
+        layoutParams = LinearLayout.LayoutParams(0, dp(h), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
         if (repeat) setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true; v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    del(); h.postDelayed(repeatDel, 400)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; h.removeCallbacks(repeatDel) }
+                MotionEvent.ACTION_DOWN -> { v.isPressed = true; tick(v); del(); this@GhostIme.h.postDelayed(repeatDel, 400) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; this@GhostIme.h.removeCallbacks(repeatDel) }
             }
             true
-        } else setOnClickListener { v -> v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); on() }
+        } else setOnClickListener { v -> tick(v); on() }
         longPress?.let { lp -> setOnLongClickListener { lp(); true } }
     }
 
@@ -382,32 +680,134 @@ class GhostIme : InputMethodService() {
 
     /** [strong]: this chip is what space will insert (the autocorrection). */
     private fun chip(t: String, strong: Boolean = false, on: () -> Unit) = TextView(this).apply {
-        text = t; setTextColor(if (strong) BG else INK); textSize = 15f; gravity = Gravity.CENTER
+        text = t; setTextColor(if (strong) c.onAccent else c.ink); textSize = 15f; gravity = Gravity.CENTER
         if (strong) typeface = Typeface.DEFAULT_BOLD
+        isSingleLine = true
         setPadding(dp(14), 0, dp(14), 0)
-        background = pill(if (strong) ACCENT else KEY2)
-        layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6) }
+        background = pill(if (strong) c.accent else c.key2)
+        layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6); gravity = Gravity.CENTER_VERTICAL }
         setOnClickListener { on() }
     }
 
     private fun pill(color: Int) = RippleDrawable(
-        ColorStateList.valueOf(PRESS),
+        ColorStateList.valueOf(c.press),
         GradientDrawable().apply { setColor(color); cornerRadius = dp(9).toFloat() },
         null,
     )
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    /** Key rows that also read swipes: a drag that starts on a letter becomes a gesture, with a trail. */
+    private inner class SwipeLayer : LinearLayout(this@GhostIme) {
+        private val pts = ArrayList<Swipe.P>()
+        private val trail = Path()
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(5).toFloat(); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private var onLetter = false
+        private var swiping = false
+
+        init { orientation = VERTICAL; setWillNotDraw(false) }
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pts.clear(); pts += Swipe.P(e.x, e.y); swiping = false
+                    onLetter = hold == null && !emoji && keyAt(e.x, e.y) != null
+                }
+                MotionEvent.ACTION_MOVE -> if (onLetter) {
+                    pts += Swipe.P(e.x, e.y)
+                    if (hypot(e.x - pts[0].x, e.y - pts[0].y) > dp(26)) {
+                        swiping = true
+                        trail.reset(); trail.moveTo(pts[0].x, pts[0].y)
+                        for (p in pts.drop(1)) trail.lineTo(p.x, p.y)
+                        invalidate()
+                        return true  // the key under the finger gets CANCEL, so no tap or long-press fires
+                    }
+                }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (!swiping) return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    for (i in 0 until e.historySize) add(e.getHistoricalX(i), e.getHistoricalY(i))
+                    add(e.x, e.y)
+                }
+                MotionEvent.ACTION_UP -> {
+                    add(e.x, e.y); swiping = false; invalidate()
+                    onSwipe(pts.toList(), centers())
+                }
+                MotionEvent.ACTION_CANCEL -> { swiping = false; invalidate() }
+            }
+            return true
+        }
+
+        private fun add(x: Float, y: Float) { pts += Swipe.P(x, y); trail.lineTo(x, y); invalidate() }
+
+        override fun dispatchDraw(cv: Canvas) {
+            super.dispatchDraw(cv)
+            if (swiping) cv.drawPath(trail, ink.apply { color = c.accent; alpha = 190 })
+        }
+
+        private fun letterKeys() = sequence {
+            for (r in 0 until childCount) {
+                val row = getChildAt(r) as? ViewGroup ?: continue
+                for (k in 0 until row.childCount) {
+                    val v = row.getChildAt(k)
+                    val ch = (v.tag as? String)?.singleOrNull() ?: continue
+                    yield(Triple(ch, row, v))
+                }
+            }
+        }
+
+        private fun keyAt(x: Float, y: Float) = letterKeys().firstOrNull { (_, row, v) ->
+            x >= row.left + v.left && x < row.left + v.right && y >= row.top + v.top && y < row.top + v.bottom
+        }
+
+        fun centers(): Map<Char, Swipe.P> = letterKeys().associate { (ch, row, v) ->
+            ch to Swipe.P(row.left + v.left + v.width / 2f, row.top + v.top + v.height / 2f)
+        }
+    }
+
+    private data class Colors(
+        val bg: Int, val key: Int, val key2: Int, val ink: Int, val dim: Int,
+        val accent: Int, val onAccent: Int, val warn: Int, val press: Int,
+    )
+
     private companion object {
-        val LETTERS = listOf("qwertyuiop", "asdfghjkl", "⇧zxcvbnm⌫")
+        const val CLIP_TTL = 5 * 60_000L
+
+        val LAYOUTS = mapOf(
+            "qwerty" to listOf("qwertyuiop", "asdfghjkl", "⇧zxcvbnm⌫"),
+            "qwertz" to listOf("qwertzuiop", "asdfghjkl", "⇧yxcvbnm⌫"),
+            "azerty" to listOf("azertyuiop", "qsdfghjklm", "⇧wxcvbn'⌫"),
+        )
         val SYMS = listOf("1234567890", "@#\$_&-+()/", "=*\"':;!?⌫")
-        const val BG = 0xFF0E0F12.toInt()
-        const val KEY = 0xFF24262C.toInt()
-        const val KEY2 = 0xFF33363E.toInt()
-        const val INK = 0xFFEDEDF0.toInt()
-        const val DIM = 0xFF8A8D96.toInt()
-        const val ACCENT = 0xFFA4BEFF.toInt()
-        const val WARN = 0xFFC9343A.toInt()
-        const val PRESS = 0x40FFFFFF
+
+        /** Long-press choices. The digits on the top row match Gboard's habit. */
+        val ALTS: Map<Char, String> = mapOf(
+            'q' to "1", 'w' to "2", 'e' to "3èéêëē", 'r' to "4", 't' to "5", 'y' to "6ýÿ", 'u' to "7ùúûü",
+            'i' to "8ìíîï", 'o' to "9òóôöõø", 'p' to "0", 'a' to "@àáâäãåæ", 's' to "#ßśš", 'd' to "$", 'f' to "%",
+            'g' to "&", 'h' to "-", 'j' to "+", 'k' to "(", 'l' to ")", 'z' to "*žź", 'x' to "\"", 'c' to "'çćč",
+            'v' to ":", 'b' to ";", 'n' to "!ñń", 'm' to "?",
+        )
+
+        fun splitChars(s: String) = s.map { it.toString() }
+
+        fun sentenceStart(t: String): Boolean {
+            val s = t.trimEnd()
+            return s.isEmpty() || t.endsWith("\n") || (s.last() in ".!?" && t.length > s.length)
+        }
+
+        val DARK = Colors(0xFF0E0F12.toInt(), 0xFF24262C.toInt(), 0xFF33363E.toInt(), 0xFFEDEDF0.toInt(),
+            0xFF8A8D96.toInt(), 0xFFA4BEFF.toInt(), 0xFF0E0F12.toInt(), 0xFFC9343A.toInt(), 0x40FFFFFF)
+        val OLED = Colors(0xFF000000.toInt(), 0xFF151517.toInt(), 0xFF222226.toInt(), 0xFFEDEDF0.toInt(),
+            0xFF7E818A.toInt(), 0xFFA4BEFF.toInt(), 0xFF000000.toInt(), 0xFFC9343A.toInt(), 0x40FFFFFF)
+        val LIGHT = Colors(0xFFE9EBEF.toInt(), 0xFFFFFFFF.toInt(), 0xFFD3D7DF.toInt(), 0xFF15171C.toInt(),
+            0xFF6B7080.toInt(), 0xFF3D63DD.toInt(), 0xFFFFFFFF.toInt(), 0xFFC9343A.toInt(), 0x22000000)
     }
 }

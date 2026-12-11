@@ -1,0 +1,105 @@
+package dev.ghostboard
+
+import android.content.Context
+import android.content.res.Configuration
+import java.util.Calendar
+
+/** Settings and privacy stats, shared by the keyboard and the app screen. */
+class Prefs(private val ctx: Context) {
+    private val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val s = ctx.getSharedPreferences("stats", Context.MODE_PRIVATE)
+
+    var theme: String get() = p.getString("theme", "system")!!; set(v) = p.edit().putString("theme", v).apply()
+    var layout: String get() = p.getString("layout", "qwerty")!!; set(v) = p.edit().putString("layout", v).apply()
+    var haptics: Boolean get() = p.getBoolean("haptics", true); set(v) = p.edit().putBoolean("haptics", v).apply()
+    var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
+    var ghostDefault: Boolean get() = p.getBoolean("ghostDefault", true); set(v) = p.edit().putBoolean("ghostDefault", v).apply()
+    var clipSeconds: Int get() = p.getInt("clipSeconds", 60); set(v) = p.edit().putInt("clipSeconds", v).apply()
+    var shield: Boolean get() = p.getBoolean("shield", true); set(v) = p.edit().putBoolean("shield", v).apply()
+    var scrub: Boolean get() = p.getBoolean("scrub", false); set(v) = p.edit().putBoolean("scrub", v).apply()
+    var clipHistory: Boolean get() = p.getBoolean("clipHistory", true); set(v) = p.edit().putBoolean("clipHistory", v).apply()
+    var recentEmoji: List<String>
+        get() = p.getString("recentEmoji", "")!!.split(' ').filter { it.isNotEmpty() }
+        set(v) = p.edit().putString("recentEmoji", v.take(24).joinToString(" ")).apply()
+
+    // ---- per-app modes ----
+
+    /** Modes you set by long-pressing the ghost, by package name. */
+    fun appModes(): Map<String, String> = p.getStringSet("appModes", emptySet())!!
+        .mapNotNull { it.split('=').takeIf { kv -> kv.size == 2 }?.let { kv -> kv[0] to kv[1] } }.toMap()
+
+    fun setAppMode(pkg: String, mode: String?) {
+        val m = appModes().toMutableMap()
+        if (mode == null) m.remove(pkg) else m[pkg] = mode
+        p.edit().putStringSet("appModes", m.map { "${it.key}=${it.value}" }.toSet()).apply()
+    }
+
+    /** ghost, live or incognito for this app: your choice first, then sensible defaults. */
+    fun modeFor(pkg: String?): String {
+        if (pkg == null) return if (ghostDefault) GHOST else LIVE
+        appModes()[pkg]?.let { return it }
+        return defaultMode(pkg) ?: if (ghostDefault) GHOST else LIVE
+    }
+
+    // ---- stats ----
+
+    /** Adds to this week's and all-time counters. Kinds: keys, secrets, wipes, scrubbed, corrected. */
+    fun count(kind: String, n: Int = 1) {
+        if (n == 0) return
+        val week = weekKey()
+        val e = s.edit()
+        if (s.getString("week", null) != week) {
+            for (k in KINDS) e.putInt("last_$k", s.getInt("week_$k", 0)).putInt("week_$k", 0)
+            e.putString("week", week)
+            e.commit()
+            return count(kind, n)
+        }
+        e.putInt("week_$kind", s.getInt("week_$kind", 0) + n).putInt("all_$kind", s.getInt("all_$kind", 0) + n).apply()
+    }
+
+    fun stat(scope: String, kind: String): Int =
+        if (scope == "week" && s.getString("week", null) != weekKey()) 0 else s.getInt("${scope}_$kind", 0)
+
+    fun resetStats() = s.edit().clear().apply()
+
+    private fun weekKey() = Calendar.getInstance().let { "${it.get(Calendar.YEAR)}-${it.get(Calendar.WEEK_OF_YEAR)}" }
+
+    fun dark(): Boolean = when (theme) {
+        "light" -> false
+        "dark", "oled" -> true
+        else -> ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    companion object {
+        const val GHOST = "ghost"
+        const val LIVE = "live"
+        const val INCOGNITO = "incognito"
+        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected")
+
+        private val BROWSERS_SOCIAL = setOf(
+            "com.android.chrome", "org.mozilla.firefox", "com.brave.browser", "com.microsoft.emmx",
+            "com.sec.android.app.sbrowser", "com.opera.browser", "com.duckduckgo.mobile.android",
+            "com.instagram.android", "com.facebook.katana", "com.facebook.orca", "com.twitter.android",
+            "com.zhiliaoapp.musically", "com.snapchat.android", "com.reddit.frontpage", "com.linkedin.android",
+            "com.whatsapp", "org.telegram.messenger", "com.discord",
+        )
+        private val NOTES = setOf(
+            "com.google.android.keep", "com.samsung.android.app.notes", "md.obsidian",
+            "com.microsoft.office.onenote", "com.simplemobiletools.notes.pro", "net.cozic.joplin",
+        )
+        private val MONEY = setOf(
+            "com.paypal.android.p2pmobile", "com.venmo", "com.squareup.cash", "com.revolut.revolut",
+            "com.google.android.apps.nbu.paisa.user", "net.one97.paytm", "com.phonepe.app",
+            "com.chase.sig.android", "com.wf.wellsfargomobile", "com.infonow.bofa", "com.monzo.android",
+            "com.coinbase.android", "com.robinhood.android",
+        )
+
+        /** Built-in guesses: browsers and social apps get ghost, notes get live, money apps get incognito. */
+        fun defaultMode(pkg: String): String? = when {
+            pkg in MONEY || Regex("bank|wallet|finance|\\.pay").containsMatchIn(pkg) -> INCOGNITO
+            pkg in BROWSERS_SOCIAL -> GHOST
+            pkg in NOTES -> LIVE
+            else -> null
+        }
+    }
+}

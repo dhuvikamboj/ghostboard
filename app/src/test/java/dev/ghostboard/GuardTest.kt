@@ -26,4 +26,27 @@ class GuardTest {
         assertNull(Guard.scan("see you at 7 tomorrow"))
         assertNull(Guard.scan(""))
     }
+
+    @Test fun ids() {
+        assertEquals("Social Security number", Guard.scan("my ssn is 123-45-6789")?.kind)
+        assertEquals("Aadhaar number", Guard.scan("aadhaar 2341 2341 2346")?.kind)
+        assertNull(Guard.scan("234123412345"))                 // fails Verhoeff
+        assertEquals("PAN number", Guard.scan("pan ABCDE1234F")?.kind)
+        assertEquals("National Insurance number", Guard.scan("NI is AB123456C")?.kind)
+    }
+
+    @Test fun bankAndKeys() {
+        assertEquals(Guard.Hit("bank account (IBAN)", 27), Guard.scan("send to GB82 WEST 1234 5698 7654 32"))
+        assertEquals("bank account (IBAN)", Guard.scan("DE89370400440532013000")?.kind)
+        assertNull(Guard.scan("DE89370400440532013001"))       // fails mod-97
+        assertEquals("secret key", Guard.scan("key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz")?.kind)
+        assertEquals("secret key", Guard.scan("ghp_abcdefghijklmnopqrstuvwxyz0123456789")?.kind)
+        assertEquals("secret key", Guard.scan("AKIAIOSFODNN7EXAMPLE")?.kind)
+    }
+
+    @Test fun addresses() {
+        assertEquals(Guard.Hit("street address", 16), Guard.scan("I live at 221 Baker Street"))
+        assertEquals("street address", Guard.scan("come to 12 Oak Tree Way")?.kind)
+        assertNull(Guard.scan("I have 2 cats on the way"))
+    }
 }
