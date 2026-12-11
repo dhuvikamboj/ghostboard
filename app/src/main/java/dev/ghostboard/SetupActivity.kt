@@ -1,6 +1,7 @@
 package dev.ghostboard
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -47,6 +48,9 @@ class SetupActivity : Activity() {
     }
 
     private fun build() {
+        val sv = body.parent as ScrollView
+        val y = sv.scrollY
+        sv.post { sv.scrollTo(0, y) }  // rebuilding after an edit shouldn't jump to the top
         body.removeAllViews()
         hero()
         report()
@@ -55,17 +59,25 @@ class SetupActivity : Activity() {
             toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
             toggle("Screen-capture shield", "Recordings and screenshots see a black box", { prefs.shield }) { prefs.shield = it }
             toggle("Writing-style scrubber", "Evens out contractions, spellings, \"!!!\" and \"sooo\"", { prefs.scrub }) { prefs.scrub = it }
+            toggle("Clean links", "Strips tracking tags like utm_ and fbclid from links you type or copy", { prefs.cleanLinks }) { prefs.cleanLinks = it }
+            toggle("Remove hidden characters", "Invisible watermarks and look-alike letters in copied text", { prefs.hiddenChars }) { prefs.hiddenChars = it }
+            toggle("Hide the word while typing", "The strip shows •••• so people nearby can't read it", { prefs.blur }) { prefs.blur = it }
             toggle("Clipboard history", "Last 10 copies, memory only, gone in 5 minutes", { prefs.clipHistory }) { prefs.clipHistory = it }
             choice("Clear clipboard after", listOf("Never" to 0, "30 s" to 30, "1 min" to 60, "5 min" to 300), prefs.clipSeconds) { prefs.clipSeconds = it }
+            choice("Forget words you stop using after", listOf("Never" to 0, "30 days" to 30, "90 days" to 90), prefs.forgetDays) { prefs.forgetDays = it }
         }
 
         section("Keyboard").apply {
             choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
             choice("Layout", listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
+            choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
             slider()
+            toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
+            toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
         }
 
+        shortcuts()
         apps()
 
         section("Tricks").apply {
@@ -129,7 +141,10 @@ class SetupActivity : Activity() {
         c.addView(label("%,d".format(prefs.stat("week", "keys")), 44f, ACCENT, bold = true))
         c.addView(label("keystrokes hidden from apps", 15f, INK))
         c.addView(label("%,d all time".format(prefs.stat("all", "keys")), 13f, DIM).apply { setPadding(0, dp(2), 0, dp(16)) })
-        val tiles = listOf("secrets" to "secrets stopped", "wipes" to "clipboard wipes", "corrected" to "typos fixed", "scrubbed" to "words scrubbed")
+        val tiles = listOf(
+            "secrets" to "secrets stopped", "wipes" to "clipboard wipes", "links" to "links cleaned",
+            "hidden" to "hidden characters", "corrected" to "typos fixed", "scrubbed" to "words scrubbed",
+        )
         for (pair in tiles.chunked(2)) c.addView(LinearLayout(this).apply {
             for ((k, name) in pair) addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -143,6 +158,55 @@ class SetupActivity : Activity() {
             setPadding(dp(4), dp(14), dp(4), 0)
             setOnClickListener { prefs.resetStats(); build() }
         })
+    }
+
+    // ---- text shortcuts ----
+
+    private fun shortcuts() {
+        val c = section("Text shortcuts")
+        val all = Shortcuts.load(this)
+        c.addView(label("Type ; and a name, like ;addr, and press space to insert the saved text. Encrypted on this phone.", 14f, DIM).apply {
+            setPadding(dp(18), dp(16), dp(18), dp(8))
+        })
+        for ((k, v) in all.toSortedMap()) c.item({ editShortcut(k, v) }) {
+            addView(label(";$k", 16f, ACCENT, bold = true).apply { minWidth = dp(76) })
+            addView(label(v.replace('\n', ' '), 15f, INK).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label("✕", 16f, DIM).apply {
+                setPadding(dp(14), dp(8), dp(4), dp(8))
+                contentDescription = "Delete ;$k"
+                setOnClickListener { Shortcuts.save(this@SetupActivity, all - k); build() }
+            })
+        }
+        c.item({ editShortcut(null, "") }) { addView(label("+  Add shortcut", 16f, ACCENT)) }
+    }
+
+    private fun editShortcut(old: String?, text: String) {
+        fun field(h: String, v: String, multi: Boolean) = EditText(this).apply {
+            hint = h; setText(v); setTextColor(INK); setHintTextColor(DIM)
+            background = round(CARD2, 12); setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = InputType.TYPE_CLASS_TEXT or if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_TEXT_VARIATION_FILTER
+        }
+        val name = field("Name, like addr", old.orEmpty(), false)
+        val body = field("Text to insert", text, true)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            addView(body)
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (old == null) "New shortcut" else "Edit ;$old")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val k = name.text.toString().trim().removePrefix(";").lowercase().filter { it.isLetterOrDigit() }
+                val v = body.text.toString()
+                if (k.isNotEmpty() && v.isNotBlank()) {
+                    Shortcuts.save(this, Shortcuts.load(this).toMutableMap().apply { old?.let(::remove); put(k, v) })
+                }
+                build()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // ---- per-app modes ----
@@ -323,6 +387,7 @@ class SetupActivity : Activity() {
             "␣" to "Double-tap space for a period. Slide on space to move the cursor.",
             "é" to "Long-press a letter for numbers, symbols and accents.",
             "⇪" to "Tap shift twice for caps lock.",
+            "✎" to "Tap ✎ in the strip for select, copy, paste, cursor keys and undo.",
             "🔥" to "Long-press space to wipe everything learned, encryption key included.",
         )
     }

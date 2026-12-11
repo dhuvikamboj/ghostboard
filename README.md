@@ -30,8 +30,11 @@ Ghostboard doesn't.
   Erase removes the whole secret, including any part already in the field. The guard is off in password, number and phone fields, where secrets belong.
 - **🛡 Screen-capture shield.** The keyboard window is marked secure, so screen recorders, screenshots and remote-support tools see a black box instead of your keys.
 - **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Long-press the ghost to set the mode for the app you're in.
+- **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
+- **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
+- **🙈 Shoulder-surf blur** (optional). In ghost mode the strip shows `••••` instead of the word you're typing.
 - **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
-- **🔐 Encrypted learning.** Learned words are stored with AES-256-GCM, using a key held in the Android Keystore.
+- **🔐 Encrypted learning.** Learned words and text shortcuts are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
 - **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
 - **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, typos fixed and words scrubbed. The counts never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
@@ -51,6 +54,10 @@ Ghostboard doesn't.
   - slide on space to move the cursor
   - long-press keys for numbers, symbols and accents (é, ñ, ß)
   - an emoji panel with recents
+  - an optional number row, and a preview bubble over the key you press
+- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text.
+- **✎ Editing toolbar.** Select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo and redo.
+- **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
 - **🎨 Settings:**
   - System, light, dark and black (OLED) themes
   - QWERTY, QWERTZ and AZERTY layouts
@@ -90,6 +97,7 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`LexiconTest.kt`](app/src/test/java/dev/ghostboard/LexiconTest.kt) covers autocorrect, completion, prediction and saving what was learned.
 - [`SwipeTest.kt`](app/src/test/java/dev/ghostboard/SwipeTest.kt) decodes 50 deliberately sloppy synthetic swipes. It requires at least 90% of them to come out right first time, and every one to appear among the alternatives.
 - [`ScrubTest.kt`](app/src/test/java/dev/ghostboard/ScrubTest.kt) covers the writing-style scrubber.
+- [`CleanTest.kt`](app/src/test/java/dev/ghostboard/CleanTest.kt) covers the link cleaner and the hidden-character detector.
 
 ## Roadmap
 

@@ -18,6 +18,13 @@ class Prefs(private val ctx: Context) {
     var shield: Boolean get() = p.getBoolean("shield", true); set(v) = p.edit().putBoolean("shield", v).apply()
     var scrub: Boolean get() = p.getBoolean("scrub", false); set(v) = p.edit().putBoolean("scrub", v).apply()
     var clipHistory: Boolean get() = p.getBoolean("clipHistory", true); set(v) = p.edit().putBoolean("clipHistory", v).apply()
+    var cleanLinks: Boolean get() = p.getBoolean("cleanLinks", true); set(v) = p.edit().putBoolean("cleanLinks", v).apply()
+    var hiddenChars: Boolean get() = p.getBoolean("hiddenChars", true); set(v) = p.edit().putBoolean("hiddenChars", v).apply()
+    var blur: Boolean get() = p.getBoolean("blur", false); set(v) = p.edit().putBoolean("blur", v).apply()
+    var forgetDays: Int get() = p.getInt("forgetDays", 0); set(v) = p.edit().putInt("forgetDays", v).apply()
+    var numberRow: Boolean get() = p.getBoolean("numberRow", false); set(v) = p.edit().putBoolean("numberRow", v).apply()
+    var keyPopup: Boolean get() = p.getBoolean("keyPopup", true); set(v) = p.edit().putBoolean("keyPopup", v).apply()
+    var oneHand: String get() = p.getString("oneHand", "off")!!; set(v) = p.edit().putString("oneHand", v).apply()
     var recentEmoji: List<String>
         get() = p.getString("recentEmoji", "")!!.split(' ').filter { it.isNotEmpty() }
         set(v) = p.edit().putString("recentEmoji", v.take(24).joinToString(" ")).apply()
@@ -74,7 +81,7 @@ class Prefs(private val ctx: Context) {
         const val GHOST = "ghost"
         const val LIVE = "live"
         const val INCOGNITO = "incognito"
-        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected")
+        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden")
 
         private val BROWSERS_SOCIAL = setOf(
             "com.android.chrome", "org.mozilla.firefox", "com.brave.browser", "com.microsoft.emmx",

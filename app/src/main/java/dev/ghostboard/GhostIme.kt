@@ -1,11 +1,13 @@
 package dev.ghostboard
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -71,6 +73,10 @@ class GhostIme : InputMethodService() {
     private var swipeAlts: List<String> = emptyList()
     private var accents: List<String> = emptyList()  // long-press choices shown in the strip
     private var clipsOpen = false
+    private var tools = false                   // editing toolbar instead of keys
+    private var selecting = false               // toolbar arrows extend the selection
+    private var blur = false                    // strip shows dots, not the word (shoulder-surfers)
+    private var shortcuts: Map<String, String> = emptyMap()
 
     private val store by lazy { File(noBackupFilesDir, "words.txt") }
     private val pairStore by lazy { File(noBackupFilesDir, "pairs.txt") }
@@ -78,6 +84,7 @@ class GhostIme : InputMethodService() {
     private lateinit var root: LinearLayout
     private lateinit var strip: LinearLayout
     private lateinit var keys: SwipeLayer
+    private lateinit var hand: LinearLayout     // keys, plus the side column in one-handed mode
 
     // ---- clipboard: auto-clear and a private, memory-only history ----
 
@@ -88,6 +95,11 @@ class GhostIme : InputMethodService() {
     private var clearing = false
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (clearing) { clearing = false; return@OnPrimaryClipChangedListener }
+        val pc0 = runCatching { clip.primaryClip }.getOrNull()
+        val sensitiveClip = Build.VERSION.SDK_INT >= 33 &&
+            pc0?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+        val raw0 = runCatching { pc0?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull().orEmpty()
+        if (!sensitiveClip && raw0.isNotEmpty() && sanitizeClip(raw0)) return@OnPrimaryClipChangedListener
         val s = ++clipSeq
         val secs = prefs.clipSeconds
         if (secs > 0) h.postDelayed({
@@ -108,6 +120,28 @@ class GhostIme : InputMethodService() {
         }
     }
 
+    /**
+     * Copied text with hidden watermark characters or tracking tags is replaced by a clean copy, so it pastes
+     * clean in any app. True if the clip was replaced (the listener then runs again for the clean one).
+     */
+    private fun sanitizeClip(raw: String): Boolean {
+        var t = raw
+        var hidden = 0
+        if (prefs.hiddenChars) Clean.hidden(t).let { (x, n) -> t = x; hidden = n }
+        val linked = if (prefs.cleanLinks) Clean.links(t) else t
+        if (linked == raw) return false
+        // ponytail: keeps the plain text only; a rich (HTML) clip loses its formatting when it gets cleaned.
+        clip.setPrimaryClip(ClipData.newPlainText("", linked))
+        if (hidden > 0) prefs.count("hidden", hidden)
+        if (linked != t) prefs.count("links")
+        flash = listOfNotNull(
+            if (hidden > 0) "$hidden hidden character${if (hidden == 1) "" else "s"}" else null,
+            if (linked != t) "tracking tags" else null,
+        ).joinToString(" and ", prefix = "Removed ", postfix = " from what you copied.")
+        drawStrip()
+        return true
+    }
+
     private fun expireClips() {
         val now = SystemClock.uptimeMillis()
         if (clips.removeAll { now - it.at > CLIP_TTL }) drawStrip()
@@ -124,6 +158,7 @@ class GhostIme : InputMethodService() {
             fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
             val l = Lexicon(Lexicon.parse(asset("words_en.txt")), Lexicon.parsePairs(asset("pairs_en.txt")))
             runCatching { l.restore(Vault.read(store), Vault.read(pairStore)) }
+            prefs.forgetDays.takeIf { it > 0 }?.let(l::forget)
             h.post { l.rows = rows().map { r -> r.filter(Char::isLetter) }; lex = l; drawStrip() }
         }.start()
         clip.addPrimaryClipChangedListener(clipListener)
@@ -140,11 +175,13 @@ class GhostIme : InputMethodService() {
     override fun onCreateInputView(): View {
         strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
         keys = SwipeLayer()
+        hand = row().apply { addView(keys) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false  // key previews pop up over the row above
             setPadding(dp(3), dp(2), dp(3), dp(8))
             addView(strip, LinearLayout.LayoutParams(-1, dp(46)))
-            addView(keys)
+            addView(hand, LinearLayout.LayoutParams(-1, -2))
             // Android 15+ draws the IME under the nav bar; keep keys above it.
             setOnApplyWindowInsetsListener { v, ins ->
                 val bottom = if (Build.VERSION.SDK_INT >= 30) ins.getInsets(WindowInsets.Type.navigationBars()).bottom
@@ -180,7 +217,10 @@ class GhostIme : InputMethodService() {
             v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
-        emoji = false; accents = emptyList(); clipsOpen = false
+        emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
+        blur = prefs.blur
+        shortcuts = runCatching { Shortcuts.load(this) }.getOrDefault(emptyMap())
+        prefs.forgetDays.takeIf { it > 0 }?.let { lex?.forget(it) }
         prev = null; undo = null; skip = null; endSwipe()
         lex?.rows = rows().map { r -> r.filter(Char::isLetter) }
         applyTheme()
@@ -245,6 +285,9 @@ class GhostIme : InputMethodService() {
         if (hold != null) return
         accents = emptyList()
         val typed = word.toString()
+        // ";addr" -> your saved text. Never corrected, learned or held by the guard: it's yours.
+        val snip = if (typed.length > 1 && typed[0] == ';') shortcuts[typed.substring(1).lowercase()] else null
+        if (snip != null) { skip = null; commitWord(typed, "", snip, sep, false); then(); return }
         val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
         val tail = typed.substring(core.length)
         val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
@@ -253,6 +296,10 @@ class GhostIme : InputMethodService() {
             val l = lex
             val s = Scrub.word(w) { l?.known(it) ?: true }
             if (s != w) { w = s; prefs.count("scrubbed") }
+        }
+        if (prefs.cleanLinks && !sensitive && ("://" in w || "www." in w)) {
+            val cl = Clean.links(w)
+            if (cl != w) { w = cl; prefs.count("links") }
         }
         skip = null
         if (!sensitive && w.isNotEmpty()) {
@@ -306,7 +353,7 @@ class GhostIme : InputMethodService() {
 
     /** Turn shift on at the start of a sentence, if the field asks for it. */
     private fun autoShift() {
-        if (capsLock || symbols || emoji || !::keys.isInitialized) return
+        if (capsLock || symbols || emoji || tools || !::keys.isInitialized) return
         val f = currentInputEditorInfo?.inputType ?: return
         val t = textBefore()
         val want = when {
@@ -437,10 +484,11 @@ class GhostIme : InputMethodService() {
         clearing = clip.hasPrimaryClip()
         if (clearing) clip.clearPrimaryClip()
         clips.clear(); prefs.recentEmoji = emptyList()
+        Shortcuts.save(this, emptyMap()); shortcuts = emptyMap()
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
-        flash = "Wiped. Learned words, key, clipboard and history are gone."
+        flash = "Wiped. Learned words, shortcuts, key, clipboard and history are gone."
         keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         drawStrip()
     }
@@ -450,6 +498,8 @@ class GhostIme : InputMethodService() {
     /** Strip chips: (text, isAutocorrect). Predictions when no word is typed, else correction + completions. */
     private fun chips(): List<Pair<String, Boolean>> {
         val l = lex ?: return emptyList()
+        if (word.startsWith(";") && !sensitive) return shortcuts.keys.filter { it.startsWith(word.substring(1).lowercase()) }
+            .sorted().take(3).map { ";$it" to false }
         if (!auto) return emptyList()
         if (word.isEmpty() && swipeAlts.isNotEmpty()) return swipeAlts.map { it to false }
         if (word.isEmpty()) return l.predict(prev).map { it to false }
@@ -480,8 +530,13 @@ class GhostIme : InputMethodService() {
     private fun render() {
         if (!::keys.isInitialized) return
         keys.removeAllViews()
+        layoutHand()
         if (emoji) { renderEmoji(); drawStrip(); return }
+        if (tools) { renderTools(); drawStrip(); return }
         val kh = prefs.keyHeight
+        if (prefs.numberRow && !symbols) keys.addView(row().apply {
+            for (d in "1234567890") addView(key(d.toString(), h = kh * 4 / 5) { type(d.toString()) })
+        })
         for ((i, line) in (if (symbols) SYMS else rows()).withIndex()) {
             val r = row()
             if (i == 1 && !symbols && line.length == 9) r.setPadding(dp(18), 0, dp(18), 0)
@@ -502,9 +557,77 @@ class GhostIme : InputMethodService() {
         drawStrip()
     }
 
+    /** One-handed mode: keys squeeze to one side, with a column to switch sides or go back to full width. */
+    private fun layoutHand() {
+        while (hand.childCount > 1) hand.removeViewAt(if (hand.getChildAt(0) === keys) 1 else 0)
+        val side = prefs.oneHand
+        if (side == "off") { keys.layoutParams = LinearLayout.LayoutParams(-1, -2); return }
+        keys.layoutParams = LinearLayout.LayoutParams(0, -2, 0.84f)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            addView(sideButton(if (side == "left") "⇥" else "⇤", "Move keyboard to the other side") {
+                prefs.oneHand = if (side == "left") "right" else "left"; render()
+            })
+            addView(sideButton("⤢", "Full width") { prefs.oneHand = "off"; render() })
+        }
+        if (side == "left") hand.addView(col, LinearLayout.LayoutParams(0, -1, 0.16f))
+        else hand.addView(col, 0, LinearLayout.LayoutParams(0, -1, 0.16f))
+    }
+
+    private fun sideButton(t: String, desc: String, on: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 22f; setTextColor(c.dim); gravity = Gravity.CENTER; contentDescription = desc
+        background = pill(c.bg)
+        layoutParams = LinearLayout.LayoutParams(-1, dp(64))
+        setOnClickListener { tick(it); on() }
+    }
+
+    /** Editing toolbar: clipboard actions, cursor keys (that select while Select is on), undo and redo. */
+    private fun renderTools() {
+        val kh = prefs.keyHeight
+        fun act(f: () -> Unit) { flushNow(); undo = null; endSwipe(); prev = null; f() }
+        fun menu(id: Int) = act { currentInputConnection?.performContextMenuAction(id) }
+        fun press(code: Int, meta: Int = 0) = act {
+            val ic = currentInputConnection ?: return@act
+            val m = meta or if (selecting && meta == 0) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+            val t = SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, m))
+            ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, m))
+        }
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        keys.addView(row().apply {
+            addView(key("Select all", special = true) { menu(android.R.id.selectAll) })
+            addView(key("Copy", special = true) { menu(android.R.id.copy); selecting = false; render() })
+            addView(key("Cut", special = true) { menu(android.R.id.cut); selecting = false; render() })
+            addView(key("Paste", special = true) { menu(android.R.id.paste) })
+        })
+        keys.addView(row().apply {
+            addView(key("Home") { press(KeyEvent.KEYCODE_MOVE_HOME) })
+            addView(key("▲", desc = "Up") { press(KeyEvent.KEYCODE_DPAD_UP) })
+            addView(key("End") { press(KeyEvent.KEYCODE_MOVE_END) })
+            addView(key(if (selecting) "Selecting" else "Select", fill = if (selecting) c.accent else null,
+                desc = "Arrows extend the selection") { selecting = !selecting; render() })
+        })
+        keys.addView(row().apply {
+            addView(key("◀", desc = "Left") { press(KeyEvent.KEYCODE_DPAD_LEFT) })
+            addView(key("▼", desc = "Down") { press(KeyEvent.KEYCODE_DPAD_DOWN) })
+            addView(key("▶", desc = "Right") { press(KeyEvent.KEYCODE_DPAD_RIGHT) })
+            addView(key("Undo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl) })
+            addView(key("Redo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON) })
+        })
+        keys.addView(row().apply {
+            addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; render(); autoShift() })
+            addView(key(if (prefs.oneHand == "off") "◧" else "▭", 1.5f, special = true, h = kh,
+                desc = if (prefs.oneHand == "off") "One-handed" else "Full width") {
+                prefs.oneHand = if (prefs.oneHand == "off") "right" else "off"; render()
+            })
+            addView(spaceKey(kh))
+            addView(key("⌫", 1.5f, special = true, h = kh, desc = "Delete", repeat = true) {})
+        })
+    }
+
     /** Shift changes only relabel keys: rebuilding them would drop a tap already landing on the old views. */
     private fun relabel() {
-        if (!::keys.isInitialized || emoji) return
+        if (!::keys.isInitialized || emoji || tools) return
         val up = shift || capsLock
         for (r in 0 until keys.childCount) {
             val row = keys.getChildAt(r) as? ViewGroup ?: continue
@@ -636,7 +759,7 @@ class GhostIme : InputMethodService() {
         })
         val msg = flash
         val text = when {
-            word.isNotEmpty() -> word.toString()
+            word.isNotEmpty() -> if (blur && ghost) "•".repeat(word.length) else word.toString()
             msg != null -> msg
             incognito -> "incognito"
             else -> if (ghost) "ghost mode" else "live mode"
@@ -654,12 +777,17 @@ class GhostIme : InputMethodService() {
                 box.addView(chip("Clear") { clips.clear(); clipsOpen = false; drawStrip() })
             }
             msg != null && word.isEmpty() -> {}
+            blur && ghost && word.isNotEmpty() && !word.startsWith(";") -> {}  // suggestions would give the word away
             else -> {
                 val alts = word.isEmpty() && swipeAlts.isNotEmpty()
                 chips().forEach { (s, fix) -> box.addView(chip(s, strong = fix) { if (alts) replaceSwipe(s) else { endSwipe(); pick(s) } }) }
                 if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("📋") { clipsOpen = true; drawStrip() })
             }
         }
+        strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {
+            textSize = 20f; contentDescription = "Editing tools"
+            setOnClickListener { tools = !tools; selecting = false; emoji = false; render(); if (!tools) autoShift() }
+        })
     }
 
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
@@ -684,6 +812,13 @@ class GhostIme : InputMethodService() {
             }
             true
         } else setOnClickListener { v -> tick(v); on() }
+        if (!repeat && !special && fill == null && text.length == 1 && prefs.keyPopup) setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> keys.preview(v as TextView)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> keys.preview(null)
+            }
+            false  // still a normal click and long-press
+        }
         longPress?.let { lp -> setOnLongClickListener { lp(); true } }
     }
 
@@ -724,6 +859,12 @@ class GhostIme : InputMethodService() {
         }
         private var onLetter = false
         private var swiping = false
+        private var shown: TextView? = null
+        private val bubble = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = dp(30).toFloat() }
+
+        /** Show (or, with null, hide) the bubble over a pressed key. Drawn here so it can rise over the row above. */
+        fun preview(k: TextView?) { shown = k; invalidate() }
 
         init { orientation = VERTICAL; setWillNotDraw(false) }
 
@@ -731,12 +872,12 @@ class GhostIme : InputMethodService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pts.clear(); pts += Swipe.P(e.x, e.y); swiping = false
-                    onLetter = hold == null && !emoji && keyAt(e.x, e.y) != null
+                    onLetter = hold == null && !emoji && !tools && keyAt(e.x, e.y) != null
                 }
                 MotionEvent.ACTION_MOVE -> if (onLetter) {
                     pts += Swipe.P(e.x, e.y)
                     if (hypot(e.x - pts[0].x, e.y - pts[0].y) > dp(26)) {
-                        swiping = true
+                        swiping = true; shown = null
                         trail.reset(); trail.moveTo(pts[0].x, pts[0].y)
                         for (p in pts.drop(1)) trail.lineTo(p.x, p.y)
                         invalidate()
@@ -768,6 +909,14 @@ class GhostIme : InputMethodService() {
         override fun dispatchDraw(cv: Canvas) {
             super.dispatchDraw(cv)
             if (swiping) cv.drawPath(trail, ink.apply { color = c.accent; alpha = 190 })
+            val k = shown ?: return
+            val row = k.parent as? View ?: return
+            if (swiping || k.parent?.parent !== this) return
+            val l = row.left + k.left.toFloat(); val t = row.top + k.top.toFloat()
+            val r = RectF(l - dp(4), t - k.height - dp(10), l + k.width + dp(4), t - dp(4))
+            bubble.color = c.key2; cv.drawRoundRect(r, dp(10).toFloat(), dp(10).toFloat(), bubble)
+            glyph.color = c.ink
+            cv.drawText(k.text.toString(), r.centerX(), r.centerY() - (glyph.descent() + glyph.ascent()) / 2, glyph)
         }
 
         private fun letterKeys() = sequence {

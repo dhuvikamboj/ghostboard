@@ -71,4 +71,15 @@ class LexiconTest {
         l.learn("want", "pizza")
         assertEquals("pizza", l.predict("want")[0])
     }
+
+    @Test fun unusedWordsAreForgotten() {
+        val l = Lexicon(mapOf("the" to 10L))
+        l.learn("want", "zorblax", day = 100)
+        l.learn(null, "quux", day = 160)
+        l.forget(30, day = 170)
+        assertTrue("zorblax" !in l.user && "quux" in l.user)
+        assertTrue(l.pairs["want"] == null)               // its pairs go too
+        val back = Lexicon(mapOf("the" to 10L)).apply { restore(l.dumpUser(), l.dumpPairs()) }
+        assertEquals(160, back.seen["quux"])               // the day survives a save
+    }
 }

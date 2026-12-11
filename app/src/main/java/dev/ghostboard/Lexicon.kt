@@ -18,6 +18,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
 
     val user = HashMap<String, Int>()                    // word -> times typed
     val pairs = HashMap<String, HashMap<String, Int>>()  // previous word (or START) -> next word -> times
+    val seen = HashMap<String, Int>()                    // word -> day it was last typed (days since 1970)
 
     fun known(w: String) = w in freq || w in user
 
@@ -78,27 +79,40 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         return (learned + seeded + top).distinct().filter { it != prev }.take(n).map(::fixI)
     }
 
-    fun learn(prev: String?, word: String) {
+    fun learn(prev: String?, word: String, day: Int = today()) {
         val w = word.lowercase()
         if (w.length < 2 || !w.all { it.isLetter() || it == '\'' }) return
         user.merge(w, 1, Int::plus)
+        seen[w] = day
         pairs.getOrPut(prev ?: START) { HashMap() }.merge(w, 1, Int::plus)
     }
 
-    fun wipe() { user.clear(); pairs.clear() }
+    fun wipe() { user.clear(); pairs.clear(); seen.clear() }
 
-    fun dumpUser() = user.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+    /** Forget learned words not typed for more than [days] days, and the pairs they appear in. */
+    fun forget(days: Int, day: Int = today()) {
+        val old = user.keys.filter { day - (seen[it] ?: day) > days }.toSet()
+        if (old.isEmpty()) return
+        user -= old; seen -= old; pairs -= old
+        pairs.values.forEach { it -= old }
+        pairs.values.removeAll { it.isEmpty() }
+    }
+
+    fun dumpUser() = user.entries.joinToString("\n") { "${it.key}\t${it.value}\t${seen[it.key] ?: today()}" }
     fun dumpPairs() = pairs.entries.joinToString("\n") { (a, m) -> m.entries.joinToString("\n") { "$a\t${it.key}\t${it.value}" } }
 
     fun restore(userText: String, pairsText: String) {
-        userText.lineSequence().map { it.split('\t') }.filter { it.size == 2 }
-            .forEach { user[it[0]] = it[1].toIntOrNull() ?: 0 }
+        // Files saved before auto-forget have no day: count them as typed today.
+        userText.lineSequence().map { it.split('\t') }.filter { it.size in 2..3 }
+            .forEach { user[it[0]] = it[1].toIntOrNull() ?: 0; seen[it[0]] = it.getOrNull(2)?.toIntOrNull() ?: today() }
         pairsText.lineSequence().map { it.split('\t') }.filter { it.size == 3 }
             .forEach { pairs.getOrPut(it[0]) { HashMap() }[it[1]] = it[2].toIntOrNull() ?: 0 }
     }
 
     companion object {
         const val START = "^"
+
+        fun today() = (System.currentTimeMillis() / 86_400_000L).toInt()
 
         /** Lines of "prev<TAB>next:count,next:count", best first. */
         fun parsePairs(text: String): Map<String, List<Pair<String, Int>>> = HashMap<String, List<Pair<String, Int>>>().apply {
