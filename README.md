@@ -33,15 +33,15 @@ Ghostboard doesn't.
 - **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
 - **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
 - **🙈 Shoulder-surf blur** (optional). In ghost mode the strip shows `••••` instead of the word you're typing.
-- **🔒 Secret messages.** ✎ → Seal encrypts what you wrote with a passphrase (AES-256-GCM, PBKDF2 key), so any chat app only ever sees `🔒ghost:…`. Your friend copies it and taps Open to read it inside their keyboard; the app never gets the plain text. The passphrase is typed into Ghostboard itself, never into the app.
+- **🔒 Secret messages.** The lock button in the editing toolbar encrypts what you wrote with a passphrase (AES-256-GCM, PBKDF2 key), so any chat app only ever sees `🔒ghost:…`. Your friend copies it and taps Open to read it inside their keyboard; the app never gets the plain text. The passphrase is typed into Ghostboard itself, never into the app.
 - **🎲 Password generator.** Inserts a strong 20-character password. Never learned, saved or copied.
 - **📋 Paste preview.** Paste shows what's on the clipboard first, with card numbers, codes and keys masked (`•••• 1111`).
 - **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
-- **📝 Private notes.** An encrypted notepad in the keyboard (✎ → 📝). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
+- **📝 Private notes.** An encrypted notepad in the keyboard (editing toolbar → the note button). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
 - **🔏 Lock with your phone's PIN.** Optionally, the app screen (notes, shortcuts, settings) asks for your PIN, pattern or fingerprint, and hides itself from screenshots and the recent-apps view. No permission is needed for this.
 - **🔐 Encrypted learning.** Learned words, text shortcuts and notes are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
-- **█ Redact.** Select text (or nothing, for the whole message) and tap █ to black out phone numbers, emails, links, @handles, long numbers, PAN numbers, street addresses and names, keeping the length: `Call ███ █████ █████`. Names are found by capital letters, so a name at the start of a sentence is missed and other capitalised words may be blacked out.
-- **🔥 Burn after paste.** Select text and tap 🔥 to copy it for one paste: after you paste it with the keyboard's Paste, or after 60 seconds, the clipboard is wiped. It's marked sensitive, so Android hides it from its own clipboard preview, and it's never kept in history. (Pasting from the app's own menu instead can't be detected, so then it's the 60-second wipe.)
+- **█ Redact.** Select text (or nothing, for the whole message) and tap the redact button (a crossed-out circle) to black out phone numbers, emails, links, @handles, long numbers, PAN numbers, street addresses and names, keeping the length: `Call ███ █████ █████`. Names are found by capital letters, so a name at the start of a sentence is missed and other capitalised words may be blacked out.
+- **🔥 Burn after paste.** Select text and tap the flame button to copy it for one paste: after you paste it with the keyboard's Paste, or after 60 seconds, the clipboard is wiped. It's marked sensitive, so Android hides it from its own clipboard preview, and it's never kept in history. (Pasting from the app's own menu instead can't be detected, so then it's the 60-second wipe.)
 - **🕵️ Private tabs detected.** When a browser's incognito tab (or any app) asks keyboards not to learn, Ghostboard switches to incognito and ghost mode by itself and says so in the strip.
 - **👆 Panic gesture.** Triple-tap the ghost to make everything vanish at once: the word you're typing, the clipboard and its history, and any AI answer, then the keyboard hides itself.
 - **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
@@ -55,9 +55,9 @@ Ghostboard doesn't.
 ### Typing
 
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
-  - **✨ Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
-  - **💬** helps you answer. Copy the messages you got (one or several), tap 💬, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
-  - **📄** gives a short TL;DR of the last thing you copied, shown only in the keyboard.
+  - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
+  - **The reply button** helps you answer. Copy the messages you got (one or several), tap it, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
+  - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard.
   - The keyboard can't see the chat itself: it only knows what you copied, kept in memory for 5 minutes.
   - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
   - You load the model once from a file (see [On-device AI](#on-device-ai)). The app still requests zero permissions.
@@ -80,8 +80,8 @@ Ghostboard doesn't.
   - an optional number row, and a preview bubble over the key you press
 - **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
-- **𝓕 Fancy text.** Select text and tap 𝓕 in the toolbar to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
-- **✎ Editing toolbar.** Select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo, redo, and **Aa** to switch the selection between lower, Title and UPPER case.
+- **𝓕 Fancy text.** Select text and tap the text-style button in the toolbar to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
+- **✏️ Editing toolbar.** Tap the pencil at the right of the strip for select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo, redo, and **Aa** to switch the selection between lower, Title and UPPER case.
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`.
 - **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
 - **🎨 Settings:**
@@ -164,3 +164,5 @@ The Hindi word list in `app/src/main/assets/words_hi.txt` is trimmed from Freque
 The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt`, and the script lists `translit_hinglish.txt` and `translit_pinglish.txt` (the most common native spelling of each romanized word, from Dakshina's transliteration pairs), are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (`third_party/llama.cpp`) is MIT-licensed. The Qwen3.5 model is not included; it is Apache 2.0.
+
+The key and button icons in `app/src/main/res/drawable/` are [Material Icons](https://github.com/google/material-design-icons) (Round) by Google, licensed [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), except the ghost and shift icons, which are drawn for this project.

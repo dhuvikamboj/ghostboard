@@ -861,7 +861,7 @@ class GhostIme : InputMethodService() {
                     setOnClickListener { tick(it); flushNow(); currentInputConnection?.commitText(n, 1); notesOpen = false; render() }
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
                 addView(TextView(context).apply {
-                    text = "✕"; setTextColor(c.dim); textSize = 18f; setPadding(dp(14), dp(10), dp(10), dp(10))
+                    setTextColor(c.dim); Icons.show(this, "✕", 20); contentDescription = "Delete note"; setPadding(dp(14), dp(10), dp(10), dp(10))
                     contentDescription = "Delete note"
                     setOnClickListener { Notes.save(this@GhostIme, notes.filterIndexed { j, _ -> j != i }); render() }
                 })
@@ -918,7 +918,7 @@ class GhostIme : InputMethodService() {
         val copied = clips.firstOrNull()?.text
             ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
         if (copied.isNullOrBlank()) return say("Copy a long message or article first, then tap 📄.")
-        runAi("📄 Reading, on this phone…", show = { reading = "📄 TL;DR\n\n" + it[0] }) {
+        runAi("Reading, on this phone…", show = { reading = "TL;DR\n\n" + it[0] }) {
             Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160)?.let(::listOf)
         }
     }
@@ -927,12 +927,12 @@ class GhostIme : InputMethodService() {
         val ic = currentInputConnection ?: return
         if (ic.getSelectedText(0).isNullOrEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: return)
         restyle(Redact::apply)
-        say("█ Redacted. Undo restores it.")
+        say("Redacted. Undo restores it.")
     }
 
     private fun rewrite(system: String) {
         val text = target() ?: return
-        runAi("✨ Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
+        runAi("Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
     }
 
     /** 💬: with several copies in the history, tick the messages to answer first; with one, go straight on. */
@@ -948,7 +948,7 @@ class GhostIme : InputMethodService() {
     /** Asks what you want to say (optional), then drafts. With nothing to say and one message: 3 quick replies. */
     private fun draftReply(msgs: List<String>) = askFor("What do you want to say? (optional) ⏎", hidden = false) { notes ->
         choiceRange = null
-        runAi("💬 Thinking, on this phone…") {
+        runAi("Thinking, on this phone…") {
             if (notes.isBlank() && msgs.size == 1)
                 Llm.chat(this, Prompt.REPLIES, "Message: " + msgs[0].take(1000), temp = 0.5f)?.let(Prompt::replies)
             else {
@@ -1014,8 +1014,8 @@ class GhostIme : InputMethodService() {
         clip.setPrimaryClip(ClipData.newPlainText("", sel).apply {
             description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         })
-        h.postDelayed({ if (id == burnId) burn("🔥 A minute passed. The clipboard is wiped.") }, 60_000)
-        say("🔥 Copied. Paste it once with the keyboard's Paste; it's wiped after that, or in a minute.")
+        h.postDelayed({ if (id == burnId) burn("A minute passed. The clipboard is wiped.") }, 60_000)
+        say("Copied. Paste it once with the keyboard's Paste; it's wiped after that, or in a minute.")
     }
 
     private fun burn(msg: String) {
@@ -1099,7 +1099,7 @@ class GhostIme : InputMethodService() {
             addView(key("🔓", special = true, desc = "Open a sealed message you copied") { act { openSealed() } })
         })
         keys.addView(row().apply {
-            for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "✨ Fix" else name, special = true,
+            for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "Fix" else name, special = true,
                 desc = "On-device AI: $name the selection or the whole message") { act { rewrite(system) } })
             addView(key("💬", special = true, desc = "On-device AI: suggest replies to the message you copied") { act { suggestReplies() } })
         })
@@ -1128,7 +1128,7 @@ class GhostIme : InputMethodService() {
             for (k in 0 until row.childCount) {
                 val v = row.getChildAt(k) as? TextView ?: continue
                 when (val t = v.tag) {
-                    SHIFT -> { v.text = if (capsLock) "⇪" else if (shift) "⬆" else "⇧"; v.contentDescription = if (capsLock) "Caps lock on" else "Shift" }
+                    SHIFT -> { Icons.show(v, if (capsLock) "⇪" else if (shift) "⬆" else "⇧"); v.contentDescription = if (capsLock) "Caps lock on" else "Shift" }
                     is String -> v.text = if (up) shifted(t) else t
                 }
             }
@@ -1263,11 +1263,12 @@ class GhostIme : InputMethodService() {
         }
         val pa = pasteAsk
         if (pa != null) {
-            strip.addView(label("📋 " + pa.replace('\n', ' '), c.ink, 1f).apply { ellipsize = TextUtils.TruncateAt.END })
+            strip.addView(label("📋", c.accent, 0f))
+            strip.addView(label(pa.replace('\n', ' '), c.ink, 1f).apply { ellipsize = TextUtils.TruncateAt.END })
             strip.addView(chip("Cancel") { pasteAsk = null; drawStrip() })
             strip.addView(chip("Paste", strong = true) {
                 pasteAsk = null; currentInputConnection?.performContextMenuAction(android.R.id.paste)
-                if (burnArmed) h.postDelayed({ burn("🔥 Pasted once. The clipboard is wiped.") }, 300)
+                if (burnArmed) h.postDelayed({ burn("Pasted once. The clipboard is wiped.") }, 300)
                 drawStrip()
             })
             return
@@ -1299,7 +1300,7 @@ class GhostIme : InputMethodService() {
             accents.isNotEmpty() -> accents.forEach { a -> box.addView(chip(a) { type(a) }) }
             stripActs != null -> {
                 stripActs!!.forEach { (t, f) -> box.addView(chip(t) { f() }) }
-                box.addView(chip("✕") { stripActs = null; drawStrip() })
+                box.addView(chip("") { stripActs = null; drawStrip() }.apply { Icons.show(this, "✕", 20); contentDescription = "Close" })
             }
             clipsOpen -> {
                 clips.forEach { cl -> box.addView(chip(Guard.mask(cl.text).replace('\n', ' ').take(24)) { clipsOpen = false; insert(cl.text) }) }
@@ -1315,7 +1316,7 @@ class GhostIme : InputMethodService() {
                     translits[lang]?.get(core.lowercase())?.let { n -> box.addView(chip(n) { nativeWord(n) }) }
                     EmojiWords.forWord(core)?.let { e -> box.addView(chip(e) { endSwipe(); pick(core); insert("$e ") }) }
                 }
-                if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("📋") { clipsOpen = true; drawStrip() })
+                if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("") { clipsOpen = true; drawStrip() }.apply { Icons.show(this, "📋", 20); contentDescription = "Clipboard history" })
             }
         }
         strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {
@@ -1344,6 +1345,7 @@ class GhostIme : InputMethodService() {
         gravity = Gravity.CENTER
         background = pill(fill ?: if (special) c.key2 else c.key)
         layoutParams = LinearLayout.LayoutParams(0, dp(h), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
+        if (Icons.has(text)) Icons.show(this, text)
         // Backspace: tap deletes a letter, hold repeats, slide left deletes whole words (one per ~40 dp; slide back to undo).
         if (repeat) setOnTouchListener(object : View.OnTouchListener {
             var x0 = 0f; var n = 0
@@ -1388,6 +1390,7 @@ class GhostIme : InputMethodService() {
         isSingleLine = true; ellipsize = TextUtils.TruncateAt.START
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(8), 0, dp(8), 0)
+        if (Icons.has(t)) Icons.show(this, t)
         layoutParams = LinearLayout.LayoutParams(if (weight > 0) 0 else -2, -1, weight)
     }
 

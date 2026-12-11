@@ -148,7 +148,7 @@ class SetupActivity : Activity() {
 
         section("Tricks").apply {
             for ((icon, t) in TIPS) item {
-                addView(label(icon, 20f, ACCENT).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
+                addView(label(icon, 20f, ACCENT).apply { gravity = Gravity.CENTER; Icons.show(this, icon, 22, Icons.TIPS) }, LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
                 addView(label(t, 15f, INK), LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
@@ -164,7 +164,7 @@ class SetupActivity : Activity() {
         body.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(20), dp(4), dp(18))
-            addView(label("👻", 40f, INK).apply { setPadding(0, 0, dp(14), 0) })
+            addView(label("", 40f, ACCENT).apply { Icons.show(this, "👻", 44); setPadding(0, 0, dp(14), 0) })
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label("Ghostboard", 28f, INK, bold = true))
@@ -253,7 +253,7 @@ class SetupActivity : Activity() {
             addView(label(";$k", 16f, ACCENT, bold = true).apply { minWidth = dp(76) })
             addView(label(v.replace('\n', ' '), 15f, INK).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(label("✕", 16f, DIM).apply {
+            addView(label("✕", 16f, DIM).apply { Icons.show(this, "✕", 20); contentDescription = "Remove"
                 setPadding(dp(14), dp(8), dp(4), dp(8))
                 contentDescription = "Delete ;$k"
                 setOnClickListener { Shortcuts.save(this@SetupActivity, all - k); build() }
@@ -345,7 +345,7 @@ class SetupActivity : Activity() {
             c.item({ editNote(i, n) }) {
                 addView(label(n.replace('\n', ' '), 15f, INK).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
                     LinearLayout.LayoutParams(0, -2, 1f))
-                addView(label("✕", 16f, DIM).apply {
+                addView(label("✕", 16f, DIM).apply { Icons.show(this, "✕", 20); contentDescription = "Remove"
                     setPadding(dp(14), dp(8), dp(4), dp(8))
                     contentDescription = "Delete note"
                     setOnClickListener { Notes.save(this@SetupActivity, all.filterIndexed { j, _ -> j != i }); build() }
@@ -392,7 +392,7 @@ class SetupActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             val order = listOf(Prefs.GHOST, Prefs.LIVE, Prefs.INCOGNITO)
             addView(pill(MODE_NAMES[mode] ?: mode) { prefs.setAppMode(pkg, order[(order.indexOf(mode) + 1) % order.size]); build() })
-            addView(label("✕", 16f, DIM).apply {
+            addView(label("✕", 16f, DIM).apply { Icons.show(this, "✕", 20); contentDescription = "Remove"
                 setPadding(dp(14), dp(8), dp(4), dp(8))
                 contentDescription = "Forget ${appName(pkg)}"
                 setOnClickListener { prefs.setAppMode(pkg, null); build() }
@@ -544,7 +544,7 @@ class SetupActivity : Activity() {
         const val DIM = 0xFF8A8D96.toInt()
         const val GOOD = 0xFF7BD88F.toInt()
 
-        val MODE_NAMES = mapOf(Prefs.GHOST to "👻 Ghost", Prefs.LIVE to "◯ Live", Prefs.INCOGNITO to "🕶 Incognito")
+        val MODE_NAMES = mapOf(Prefs.GHOST to "Ghost", Prefs.LIVE to "Live", Prefs.INCOGNITO to "Incognito")
 
         val TIPS = listOf(
             "〰" to "Swipe across letters to type a word. Backspace removes the whole word.",
@@ -552,10 +552,10 @@ class SetupActivity : Activity() {
             "␣" to "Double-tap space for a period. Slide on space to move the cursor.",
             "é" to "Long-press a letter for numbers, symbols and accents.",
             "⇪" to "Tap shift twice for caps lock.",
-            "✎" to "Tap ✎ in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
-            "🔒" to "✎ → Seal encrypts your message with a passphrase. Copy a sealed one and tap Open to read it.",
+            "✎" to "Tap the pencil in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
+            "🔒" to "Pencil → lock encrypts your message with a passphrase. Copy a sealed one and tap Open to read it.",
             "=" to "Type =12*4 or 5km to get the answer as a suggestion.",
-            "𝓕" to "Select text, then ✎ → 𝓕 for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
+            "𝓕" to "Select text, then pencil → text style for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
             "📅" to "Type ;date, ;time or ;now and press space.",
             "🔥" to "Long-press space to wipe everything learned, encryption key included.",
         )
