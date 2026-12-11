@@ -327,7 +327,8 @@ class SetupActivity : Activity() {
             else if (f.length() > 0) "Model ready (${f.length() / 1_000_000} MB). In the keyboard, ✎ → ✨ fixes or rewrites " +
                 "your text, and 💬 suggests replies to a message you copied. It runs on this phone: no internet, nothing is sent."
             else "Fix grammar, rewrite and suggest replies with a small language model that runs on this phone, " +
-                "without internet. Download a .gguf model once (Qwen3.5-0.8B Q4_0, 507 MB, is the one tested), then load it here.",
+                "without internet. Download a .gguf model once (Qwen3.5-2B Q4_0, 1.2 GB, works best; Qwen3.5-0.8B Q4_0, 507 MB, " +
+                "for smaller phones), then load it here.",
             14f, DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
         if (copying) return
         c.item({

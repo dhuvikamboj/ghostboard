@@ -20,15 +20,17 @@ object Llm {
 
     @Synchronized fun free() { if (loaded) nativeFree(); loaded = false }
 
-    /** Runs one chat turn. Blocks: call from a background thread. */
-    @Synchronized fun chat(c: Context, instruction: String, text: String, maxTokens: Int = 160, temp: Float = 0f): String? {
+    /** Runs one chat turn: [task] as the system prompt, [text] as the user's message. Blocks: call off the main thread. */
+    @Synchronized fun chat(
+        c: Context, task: String, text: String, maxTokens: Int = 160, temp: Float = 0f, raw: Boolean = false, grammar: String = "",
+    ): String? {
         if (!ensure(c)) return null
-        val out = nativeGenerate(Prompt.chatml(instruction, text).toByteArray(), maxTokens, temp) ?: return null
+        val out = nativeGenerate(Prompt.chatml(task, text, raw).toByteArray(), grammar.toByteArray(), maxTokens, temp) ?: return null
         return Prompt.clean(String(out, Charsets.UTF_8))
     }
 
     private external fun nativeLoad(path: String, threads: Int): Boolean
     private external fun nativeFree()
-    private external fun nativeGenerate(prompt: ByteArray, maxTokens: Int, temp: Float): ByteArray?
+    private external fun nativeGenerate(prompt: ByteArray, grammar: ByteArray, maxTokens: Int, temp: Float): ByteArray?
     external fun stop()
 }

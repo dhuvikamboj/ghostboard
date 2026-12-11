@@ -984,6 +984,34 @@ class GhostIme : InputMethodService() {
         return text
     }
 
+    /**
+     * Free mode: you tell the AI what to do. With text selected (or in the field) it works on that; with an empty
+     * field the instruction is the request ("a birthday wish for my sister") and the answer goes in at the cursor.
+     */
+    private fun askAi() {
+        if (sensitive) return say("The AI doesn't read password or number fields.")
+        val et = fieldText()
+        val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        val text = sel.ifEmpty { et?.text?.toString().orEmpty() }
+        if (text.length > 1500) return say("That's too long for the on-device AI. Select a part of it.")
+        val range = when {
+            et == null -> null
+            sel.isNotEmpty() -> (et.startOffset + minOf(et.selectionStart, et.selectionEnd)).let { it until it + sel.length }
+            text.isNotBlank() -> 0 until text.length
+            else -> (et.startOffset + et.selectionEnd).let { it until it }
+        }
+        val prompt = if (text.isBlank()) "What should the AI write? ⏎" else if (sel.isEmpty()) "What should the AI do to your message? ⏎"
+            else "What should the AI do to the selection? ⏎"
+        askFor(prompt, hidden = false) { instruction ->
+            if (instruction.isBlank()) return@askFor say("Nothing asked.")
+            choiceRange = range
+            val (task, req) = Prompt.free(instruction, text.isNotBlank())
+            runAi("Thinking, on this phone…") {
+                Llm.chat(this, task, req ?: text, maxTokens = 300, raw = req != null, grammar = if (req == null) Prompt.lineFor(text) else "")?.let(::listOf)
+            }
+        }
+    }
+
     /** Continue writing: one or two more sentences at the cursor, shown as a choice first. */
     private fun continueWriting() {
         if (sensitive) return say("The AI doesn't read password or number fields.")
@@ -992,7 +1020,7 @@ class GhostIme : InputMethodService() {
         val et = fieldText()
         choiceRange = et?.let { (it.startOffset + it.selectionEnd).let { c -> c until c } }
         val gap = if (text.last().isWhitespace()) "" else " "
-        runAi("Writing, on this phone…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90)?.let { listOf(gap + it) } }
+        runAi("Writing, on this phone…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90, grammar = Prompt.LINE)?.let { listOf(gap + it) } }
     }
 
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
@@ -1001,7 +1029,7 @@ class GhostIme : InputMethodService() {
             ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
         if (copied.isNullOrBlank()) return say("Copy a long message or article first, then tap 📄.")
         runAi("Reading, on this phone…", show = { reading = "TL;DR\n\n" + it[0] }) {
-            Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160)?.let(::listOf)
+            Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160, grammar = Prompt.LINE)?.let(::listOf)
         }
     }
 
@@ -1014,7 +1042,7 @@ class GhostIme : InputMethodService() {
 
     private fun rewrite(system: String) {
         val text = target() ?: return
-        runAi("Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
+        runAi("Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400), grammar = Prompt.lineFor(text))?.let(::listOf) }
     }
 
     /** 💬: with several copies in the history, tick the messages to answer first; with one, go straight on. */
@@ -1032,10 +1060,10 @@ class GhostIme : InputMethodService() {
         choiceRange = null
         runAi("Thinking, on this phone…") {
             if (notes.isBlank() && msgs.size == 1)
-                Llm.chat(this, Prompt.REPLIES, "Message: " + msgs[0].take(1000), temp = 0.5f)?.let(Prompt::replies)
+                Llm.chat(this, Prompt.REPLIES, msgs[0].take(1000), temp = 0.5f, grammar = Prompt.THREE_LINES)?.let(Prompt::replies)
             else {
                 // One greedy draft: a sampled second one at 0.7 contradicted the notes in testing.
-                Llm.chat(this, Prompt.thread(msgs, notes), "", maxTokens = 120)?.let(::listOf)
+                Llm.chat(this, Prompt.thread(notes), Prompt.messages(msgs), maxTokens = 120, grammar = Prompt.LINE)?.let(::listOf)
             }
         }
     }
@@ -1197,6 +1225,7 @@ class GhostIme : InputMethodService() {
             for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "Fix" else name, special = true,
                 desc = "On-device AI: $name the selection or the whole message") { act { rewrite(system) } })
             addView(key("💬", special = true, desc = "On-device AI: suggest replies to the message you copied") { act { suggestReplies() } })
+            addView(key("Ask", special = true, desc = "On-device AI: tell it what to do with your text, or what to write") { act { askAi() } })
         })
         keys.addView(row().apply {
             addView(key("█", special = true, desc = "Redact names, numbers, emails and addresses") { act { redact() } })
