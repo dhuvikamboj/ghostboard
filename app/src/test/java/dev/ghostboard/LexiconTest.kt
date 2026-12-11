@@ -1,0 +1,57 @@
+package dev.ghostboard
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class LexiconTest {
+    private val lex = Lexicon(Lexicon.parse(File("src/main/assets/words_en.txt").readText()))
+
+    @Test fun fixesCommonTypos() {
+        assertEquals("the", lex.correct("teh"))
+        assertEquals("receive", lex.correct("recieve"))
+        assertEquals("because", lex.correct("becuase"))
+        assertEquals("hello", lex.correct("hrllo"))       // r is next to e
+        assertEquals("definitely", lex.correct("definately"))
+    }
+
+    @Test fun keepsCaseAndContractions() {
+        assertEquals("The", lex.correct("Teh"))
+        assertEquals("don't", lex.correct("dont"))
+        assertEquals("I'm", lex.correct("im"))
+        assertEquals("I", lex.correct("i"))
+    }
+
+    @Test fun leavesGoodWordsAlone() {
+        assertNull(lex.correct("hello"))
+        assertNull(lex.correct("ok"))
+        assertNull(lex.correct("iPhone"))
+        assertNull(lex.correct("abc123"))
+    }
+
+    @Test fun learnedWordsAreNotCorrected() {
+        val l = Lexicon(mapOf("the" to 100L))
+        assertEquals("the", l.correct("thw"))
+        l.learn(null, "thw")
+        assertNull(l.correct("thw"))
+    }
+
+    @Test fun completesAndPredicts() {
+        assertTrue(lex.complete("tom", null).contains("tomorrow"))
+        val l = Lexicon(mapOf("you" to 10L, "the" to 9L, "soon" to 1L))
+        repeat(3) { l.learn("see", "you") }
+        l.learn("you", "soon")
+        assertEquals("you", l.predict("see")[0])
+        assertEquals("soon", l.predict("you")[0])
+    }
+
+    @Test fun roundTripsUserData() {
+        val l = Lexicon(emptyMap())
+        l.learn("good", "morning")
+        val r = Lexicon(emptyMap()).apply { restore(l.dumpUser(), l.dumpPairs()) }
+        assertEquals(1, r.pairs["good"]?.get("morning"))
+        assertEquals(1, r.user["morning"])
+    }
+}

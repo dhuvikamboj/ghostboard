@@ -33,14 +33,21 @@ class GhostIme : InputMethodService() {
     private var ghost = true
     private var shift = false
     private var symbols = false
-    private var sensitive = false          // password / number / incognito field: no learning, no guard
+    private var sensitive = false          // password / number field: no guard, no correction, no learning
+    private var noLearn = false            // incognito field: correct, but remember nothing
+    private var auto = false               // autocorrect allowed in this field
     private var hold: Guard.Hit? = null
     private var onRelease: () -> Unit = {}
     private var flash: String? = null
 
-    // ponytail: plain-text word counts in app-private no-backup storage. Encrypt with Keystore if threat model needs it.
-    private val words = HashMap<String, Int>()
+    @Volatile private var lex: Lexicon? = null  // loads off the main thread
+    private var prev: String? = null            // previous word, for prediction; null at sentence start
+    private var undo: Pair<String, String>? = null  // (what you typed, what autocorrect inserted)
+    private var skip: String? = null            // word the user reverted: don't correct it again
+
+    // ponytail: plain-text learned words in app-private no-backup storage. Encrypt with Keystore if threat model needs it.
     private val store by lazy { File(noBackupFilesDir, "words.txt") }
+    private val pairStore by lazy { File(noBackupFilesDir, "pairs.txt") }
 
     private lateinit var strip: LinearLayout
     private lateinit var keys: LinearLayout
@@ -59,9 +66,16 @@ class GhostIme : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching {
-            store.forEachLine { l -> l.split('\t').takeIf { it.size == 2 }?.let { words[it[0]] = it[1].toIntOrNull() ?: 0 } }
-        }
+        Thread {
+            val l = Lexicon(Lexicon.parse(assets.open("words_en.txt").bufferedReader().use { it.readText() }))
+            runCatching {
+                l.restore(
+                    if (store.exists()) store.readText() else "",
+                    if (pairStore.exists()) pairStore.readText() else "",
+                )
+            }
+            h.post { lex = l; drawStrip() }
+        }.start()
         clip.addPrimaryClipChangedListener(clipListener)
     }
 
@@ -100,10 +114,15 @@ class GhostIme : InputMethodService() {
         sensitive = cls != InputType.TYPE_CLASS_TEXT ||
             v == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
             v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+            v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        noLearn = sensitive || info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        auto = !sensitive && info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS == 0 &&
+            v != InputType.TYPE_TEXT_VARIATION_URI &&
+            v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
+            v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         word.clear(); pending.clear(); hold = null; flash = null; shift = false
+        prev = null; undo = null; skip = null
         render()
     }
 
@@ -117,7 +136,7 @@ class GhostIme : InputMethodService() {
 
     private fun type(c: String) {
         if (hold != null) return
-        flash = null
+        flash = null; undo = null
         word.append(if (shift) c.uppercase() else c)
         if (shift) { shift = false; render() } else update()
     }
@@ -131,6 +150,7 @@ class GhostIme : InputMethodService() {
         when {
             hold != null -> return
             word.isNotEmpty() -> { word.setLength(word.length - 1); update() }
+            undo != null -> revert()
             pending.isNotEmpty() -> { pending.setLength(pending.length - 1); drawStrip() }
             else -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
@@ -139,20 +159,47 @@ class GhostIme : InputMethodService() {
     /** Finish the current word with [sep]. The leak guard may hold it until the user decides. */
     private fun finish(sep: String, then: () -> Unit = {}) {
         if (hold != null) return
-        val w = word.toString()
+        val typed = word.toString()
+        val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
+        val tail = typed.substring(core.length)
+        val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
+        val w = (fix ?: core) + tail
+        skip = null
         if (!sensitive && w.isNotEmpty()) {
             val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
             val hit = Guard.scan(if (ghost) before + pending + w else before)
             if (hit != null) {
                 hold = hit
-                onRelease = { send(w + sep); then() }
+                onRelease = { commitWord(typed, fix ?: core, w, sep, fix != null); then() }
                 drawStrip()
                 return
             }
-            learn(w)
+        }
+        commitWord(typed, fix ?: core, w, sep, fix != null)
+        then()
+    }
+
+    private fun commitWord(typed: String, final: String, w: String, sep: String, corrected: Boolean) {
+        if (final.isNotEmpty()) {
+            if (!noLearn) lex?.learn(prev, final)
+            prev = if (w.drop(final.length).any { it in ".!?" }) null else final.lowercase()
         }
         send(w + sep)
-        then()
+        undo = if (corrected) typed to (w + sep) else null
+    }
+
+    /** Backspace right after an autocorrect: put back exactly what was typed. */
+    private fun revert() {
+        val (typed, inserted) = undo ?: return
+        undo = null
+        var n = inserted.length
+        val k = minOf(n, pending.length)
+        pending.setLength(pending.length - k)
+        n -= k
+        if (n > 0) currentInputConnection?.deleteSurroundingText(n, 0)
+        word.append(typed)
+        skip = typed
+        update()
     }
 
     private fun send(t: String) {
@@ -172,7 +219,10 @@ class GhostIme : InputMethodService() {
         flush.run()
     }
 
-    private fun enter() = finish("") { flushNow(); if (!sendDefaultEditorAction(true)) sendKeyChar('\n') }
+    private fun enter() = finish("") {
+        flushNow(); undo = null; prev = null
+        if (!sendDefaultEditorAction(true)) sendKeyChar('\n')
+    }
 
     private fun release(keep: Boolean) {
         val hit = hold ?: return
@@ -194,21 +244,23 @@ class GhostIme : InputMethodService() {
         val cap = word.firstOrNull()?.isUpperCase() == true
         word.setLength(0)
         word.append(if (cap) s.replaceFirstChar(Char::uppercase) else s)
+        skip = word.toString()
         finish(" ")
     }
 
     private fun toggleGhost() {
         flushNow()
+        undo = null
         ghost = !ghost
         flash = if (ghost) "Ghost on: words leave whole, timing scrambled." else "Live: letters appear as you type."
         drawStrip()
     }
 
     private fun panic() {
-        words.clear(); store.delete()
+        lex?.wipe(); store.delete(); pairStore.delete()
         if (clip.hasPrimaryClip()) clip.clearPrimaryClip()
         h.removeCallbacks(flush)
-        word.clear(); pending.clear(); hold = null
+        word.clear(); pending.clear(); hold = null; undo = null; prev = null
         if (!ghost) currentInputConnection?.setComposingText("", 1)
         flash = "Wiped. Learned words and clipboard are gone."
         keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -217,21 +269,23 @@ class GhostIme : InputMethodService() {
 
     // ---- learning ----
 
-    private fun learn(w: String) {
-        val k = w.trimEnd { !it.isLetter() }.lowercase()
-        if (k.length >= 3 && k.all(Char::isLetter)) words[k] = (words[k] ?: 0) + 1
-    }
-
-    private fun suggestions(): List<String> {
-        if (word.isEmpty() || sensitive) return emptyList()
-        val p = word.toString().lowercase()
-        return words.entries.asSequence().filter { it.key.startsWith(p) && it.key != p }
-            .sortedByDescending { it.value }.take(3).map { it.key }.toList()
+    /** Strip chips: (text, isAutocorrect). Predictions when no word is typed, else correction + completions. */
+    private fun chips(): List<Pair<String, Boolean>> {
+        val l = lex ?: return emptyList()
+        if (!auto) return emptyList()
+        if (word.isEmpty()) return l.predict(prev).map { it to false }
+        val typed = word.toString()
+        val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
+        if (core != typed) return emptyList()
+        val fix = if (typed != skip) l.correct(core, prev)?.takeIf { it != core } else null
+        val comp = l.complete(core, prev).filter { it != fix }
+        return (listOfNotNull(fix?.let { it to true }) + comp.map { it to false }).take(3)
     }
 
     private fun save() = runCatching {
-        if (words.isEmpty()) store.delete()
-        else store.writeText(words.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+        val l = lex ?: return@runCatching
+        if (l.user.isEmpty()) { store.delete(); pairStore.delete() }
+        else { store.writeText(l.dumpUser()); pairStore.writeText(l.dumpPairs()) }
     }
 
     // ---- views ----
@@ -287,7 +341,8 @@ class GhostIme : InputMethodService() {
         strip.addView(label(text, if (word.isEmpty()) DIM else INK, 1f).apply {
             if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f }
         })
-        suggestions().forEach { s -> strip.addView(chip(s) { pick(s) }) }
+        if (msg != null && word.isEmpty()) return
+        chips().forEach { (s, fix) -> strip.addView(chip(s, strong = fix) { pick(s) }) }
     }
 
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -324,10 +379,12 @@ class GhostIme : InputMethodService() {
         layoutParams = LinearLayout.LayoutParams(if (weight > 0) 0 else -2, -1, weight)
     }
 
-    private fun chip(t: String, on: () -> Unit) = TextView(this).apply {
-        text = t; setTextColor(INK); textSize = 15f; gravity = Gravity.CENTER
+    /** [strong]: this chip is what space will insert (the autocorrection). */
+    private fun chip(t: String, strong: Boolean = false, on: () -> Unit) = TextView(this).apply {
+        text = t; setTextColor(if (strong) BG else INK); textSize = 15f; gravity = Gravity.CENTER
+        if (strong) typeface = Typeface.DEFAULT_BOLD
         setPadding(dp(14), 0, dp(14), 0)
-        background = pill(KEY2)
+        background = pill(if (strong) ACCENT else KEY2)
         layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6) }
         setOnClickListener { on() }
     }

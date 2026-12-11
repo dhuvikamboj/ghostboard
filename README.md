@@ -23,7 +23,9 @@ Ghostboard doesn't.
   aapt dump permissions app-debug.apk
   # package: dev.ghostboard      ← that's the whole output
   ```
-- **🧠 Local learning only.** Word suggestions come from what you type, stored in app-private, no-backup storage. Learning is off in password fields and incognito fields (`IME_FLAG_NO_PERSONALIZED_LEARNING`).
+- **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). The word space will insert is highlighted in the strip. **Backspace right after a correction brings back what you typed**, and Ghostboard won't correct that word again. Contractions too: `dont` → `don't`, `im` → `I'm`.
+- **🔮 Completion and next-word prediction.** It completes the word you're typing and, between words, predicts the next one. Predictions learn from *your* word pairs ("see" → "you"), counted on the device and never sent anywhere.
+- **🧠 Local learning only.** Everything learned is stored in app-private, no-backup storage, and the panic wipe erases it. Learning is off in password fields and incognito fields (`IME_FLAG_NO_PERSONALIZED_LEARNING`). Autocorrect is off in password, email and URL fields.
 - **Zero dependencies.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home.
 
 ## Install
@@ -54,11 +56,12 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 ./gradlew testDebugUnitTest
 ```
 
-[`GuardTest.kt`](app/src/test/java/dev/ghostboard/GuardTest.kt) covers the leak detectors: cards, one-time codes, passwords and plain text that should pass.
+[`GuardTest.kt`](app/src/test/java/dev/ghostboard/GuardTest.kt) covers the leak detectors: cards, one-time codes, passwords and plain text that should pass. [`LexiconTest.kt`](app/src/test/java/dev/ghostboard/LexiconTest.kt) covers autocorrect, completion, prediction and saving what was learned.
 
 ## Roadmap
 
-- [ ] Autocorrect
+- [x] Autocorrect and next-word prediction
+- [ ] Bundled next-word data, so predictions are useful before learning kicks in
 - [ ] Swipe typing
 - [ ] Encrypted learned-words store (Android Keystore)
 - [ ] Address detection in the leak guard
@@ -67,4 +70,6 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 
 ## License
 
-MIT
+Code: MIT.
+
+The word list in `app/src/main/assets/words_en.txt` is trimmed from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave, built from OpenSubtitles 2018, and licensed [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes: kept plain lowercase words and the top 30,000 entries.

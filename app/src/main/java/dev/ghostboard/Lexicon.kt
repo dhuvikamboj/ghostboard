@@ -1,0 +1,137 @@
+package dev.ghostboard
+
+import kotlin.math.ln
+
+/**
+ * Offline autocorrect, completion and next-word prediction. Pure Kotlin, unit-tested.
+ * Base word frequencies ship in the APK; everything learned from the user stays on the device.
+ */
+class Lexicon(base: Map<String, Long>) {
+    private val freq = base
+    private val sorted = base.keys.sorted()
+    private val top = base.entries.sortedByDescending { it.value }.take(20).map { it.key }
+
+    val user = HashMap<String, Int>()                    // word -> times typed
+    val pairs = HashMap<String, HashMap<String, Int>>()  // previous word -> next word -> times
+
+    fun known(w: String) = w in freq || w in user
+
+    private fun score(w: String, prev: String?): Double =
+        ln(1.0 + (freq[w] ?: 0L)) +
+            3 * ln(1.0 + (user[w] ?: 0)) +
+            4 * ln(1.0 + (prev?.let { pairs[it]?.get(w) } ?: 0))
+
+    /** The word to replace [typed] with, or null to leave it alone. */
+    fun correct(typed: String, prev: String? = null): String? {
+        val w = typed.lowercase()
+        CONTRACTIONS[w]?.let { return matchCase(typed, it) }
+        if (w == "i") return "I"
+        if (w.length < 3 || !w.all { it in 'a'..'z' } || known(w)) return null
+        if (typed.length > 1 && typed.drop(1).any(Char::isUpperCase) && !typed.all(Char::isUpperCase)) return null
+        val near = edits1(w).filter(::known)
+        // ponytail: edits2 brute force (~200k strings for long words). SymSpell-style delete index if it ever lags.
+        val cands = near.ifEmpty {
+            if (w.length < 5) emptyList()
+            else buildSet { for (e in edits1(w)) for (e2 in edits1(e)) if (known(e2)) add(e2) }.toList()
+        }
+        val penalty = if (near.isEmpty()) 3.0 else 0.0
+        return cands.maxByOrNull { score(it, prev) + keyBonus(w, it) - penalty }?.let { matchCase(typed, it) }
+    }
+
+    /** Words starting with [prefix], best first. */
+    fun complete(prefix: String, prev: String?, n: Int = 3): List<String> {
+        val p = prefix.lowercase()
+        if (p.isEmpty()) return emptyList()
+        val out = HashSet<String>()
+        var i = sorted.binarySearch(p).let { if (it < 0) -it - 1 else it }
+        while (i < sorted.size && sorted[i].startsWith(p)) out += sorted[i++]
+        user.keys.filterTo(out) { it.startsWith(p) }
+        out -= p
+        return out.sortedByDescending { score(it, prev) }.take(n).map { matchCase(prefix, it) }
+    }
+
+    /** Likely next words after [prev]: learned pairs first, then the most common words. */
+    fun predict(prev: String?, n: Int = 3): List<String> {
+        val learned = prev?.let { pairs[it] }?.entries?.sortedByDescending { it.value }?.map { it.key }.orEmpty()
+        return (learned + top).distinct().filter { it != prev }.take(n).map(::fixI)
+    }
+
+    fun learn(prev: String?, word: String) {
+        val w = word.lowercase()
+        if (w.length < 2 || !w.all { it.isLetter() || it == '\'' }) return
+        user.merge(w, 1, Int::plus)
+        if (prev != null) pairs.getOrPut(prev) { HashMap() }.merge(w, 1, Int::plus)
+    }
+
+    fun wipe() { user.clear(); pairs.clear() }
+
+    fun dumpUser() = user.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+    fun dumpPairs() = pairs.entries.joinToString("\n") { (a, m) -> m.entries.joinToString("\n") { "$a\t${it.key}\t${it.value}" } }
+
+    fun restore(userText: String, pairsText: String) {
+        userText.lineSequence().map { it.split('\t') }.filter { it.size == 2 }
+            .forEach { user[it[0]] = it[1].toIntOrNull() ?: 0 }
+        pairsText.lineSequence().map { it.split('\t') }.filter { it.size == 3 }
+            .forEach { pairs.getOrPut(it[0]) { HashMap() }[it[1]] = it[2].toIntOrNull() ?: 0 }
+    }
+
+    companion object {
+        /** Lines of "word count". */
+        fun parse(text: String): Map<String, Long> = HashMap<String, Long>().apply {
+            text.lineSequence().forEach { l ->
+                val sp = l.indexOf(' ')
+                if (sp > 0) put(l.substring(0, sp), l.substring(sp + 1).toLongOrNull() ?: 0L)
+            }
+        }
+
+        private val CONTRACTIONS = listOf(
+            "im" to "i'm", "ive" to "i've", "dont" to "don't", "doesnt" to "doesn't", "didnt" to "didn't",
+            "cant" to "can't", "couldnt" to "couldn't", "wouldnt" to "wouldn't", "shouldnt" to "shouldn't",
+            "isnt" to "isn't", "wasnt" to "wasn't", "arent" to "aren't", "werent" to "weren't",
+            "havent" to "haven't", "hasnt" to "hasn't", "hadnt" to "hadn't", "wont" to "won't",
+            "youre" to "you're", "youve" to "you've", "youll" to "you'll", "theyre" to "they're",
+            "theyve" to "they've", "theyll" to "they'll", "weve" to "we've", "thats" to "that's",
+            "whats" to "what's", "theres" to "there's", "shes" to "she's", "lets" to "let's",
+        ).toMap()
+
+        private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+
+        /** Keys physically next to each other (staggered QWERTY), for fat-finger substitutions. */
+        private val NEAR: Map<Char, Set<Char>> = buildMap {
+            for ((r, row) in ROWS.withIndex()) for ((c, ch) in row.withIndex()) {
+                put(ch, buildSet {
+                    row.getOrNull(c - 1)?.let(::add); row.getOrNull(c + 1)?.let(::add)
+                    ROWS.getOrNull(r - 1)?.let { up -> up.getOrNull(c)?.let(::add); up.getOrNull(c + 1)?.let(::add) }
+                    ROWS.getOrNull(r + 1)?.let { dn -> dn.getOrNull(c - 1)?.let(::add); dn.getOrNull(c)?.let(::add) }
+                })
+            }
+        }
+
+        private fun keyBonus(typed: String, cand: String): Double {
+            if (typed.length != cand.length) return 0.0
+            val diff = typed.indices.filter { typed[it] != cand[it] }
+            return if (diff.size == 1 && cand[diff[0]] in NEAR[typed[diff[0]]].orEmpty()) 2.0 else 0.0
+        }
+
+        private fun edits1(w: String): Set<String> = buildSet {
+            for (i in 0..w.length) {
+                val a = w.substring(0, i)
+                val b = w.substring(i)
+                if (b.isNotEmpty()) add(a + b.substring(1))
+                if (b.length > 1) add(a + b[1] + b[0] + b.substring(2))
+                for (c in 'a'..'z') {
+                    if (b.isNotEmpty()) add(a + c + b.substring(1))
+                    add(a + c + b)
+                }
+            }
+        }
+
+        private fun fixI(w: String) = if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else w
+
+        private fun matchCase(typed: String, w: String) = when {
+            typed.length > 1 && typed.all(Char::isUpperCase) -> w.uppercase()
+            typed.firstOrNull()?.isUpperCase() == true -> fixI(w).replaceFirstChar(Char::uppercase)
+            else -> fixI(w)
+        }
+    }
+}
