@@ -201,7 +201,8 @@ class GhostIme : InputMethodService() {
         flash = null; undo = null; accents = emptyList(); clipsOpen = false; endSwipe()
         word.append(if (shift || capsLock) ch.uppercase() else ch)
         if (ghost) hiddenKeys++
-        if (shift && !capsLock) { shift = false; render() } else update()
+        if (shift && !capsLock) { shift = false; relabel() }
+        update()
     }
 
     private fun update() {
@@ -315,7 +316,7 @@ class GhostIme : InputMethodService() {
             f and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0 -> sentenceStart(t)
             else -> false
         }
-        if (want != shift) { shift = want; render() }
+        if (want != shift) { shift = want; relabel() }
     }
 
     // ---- swipe ----
@@ -328,7 +329,7 @@ class GhostIme : InputMethodService() {
         val found = Swipe.decode(path, centers, l.vocab(), { l.prior(it, prev) }).map {
             when { capsLock -> it.uppercase(); shift -> it.replaceFirstChar(Char::uppercase); else -> it }
         }
-        if (shift && !capsLock) { shift = false; render() }
+        if (shift && !capsLock) { shift = false; relabel() }
         if (found.isEmpty()) { flash = "No word matches that swipe."; drawStrip(); return }
         if (ghost) hiddenKeys += found[0].length
         commitSwipe(found[0], found.drop(1))
@@ -488,7 +489,7 @@ class GhostIme : InputMethodService() {
                 val s = ch.toString()
                 r.addView(when (s) {
                     "⇧" -> key(if (capsLock) "⇪" else if (shift) "⬆" else "⇧", 1.5f, special = true,
-                        desc = if (capsLock) "Caps lock on" else "Shift") { shiftTap() }
+                        desc = if (capsLock) "Caps lock on" else "Shift") { shiftTap() }.apply { tag = SHIFT }
                     "⌫" -> key("⌫", 1.5f, special = true, desc = "Delete", repeat = true) {}
                     else -> key(if (shift || capsLock) s.uppercase() else s, h = kh,
                         longPress = ALTS[ch]?.let { { longPress(it) } }) { type(s) }
@@ -499,6 +500,22 @@ class GhostIme : InputMethodService() {
         }
         keys.addView(bottomRow(kh))
         drawStrip()
+    }
+
+    /** Shift changes only relabel keys: rebuilding them would drop a tap already landing on the old views. */
+    private fun relabel() {
+        if (!::keys.isInitialized || emoji) return
+        val up = shift || capsLock
+        for (r in 0 until keys.childCount) {
+            val row = keys.getChildAt(r) as? ViewGroup ?: continue
+            for (k in 0 until row.childCount) {
+                val v = row.getChildAt(k) as? TextView ?: continue
+                when (val t = v.tag) {
+                    SHIFT -> { v.text = if (capsLock) "⇪" else if (shift) "⬆" else "⇧"; v.contentDescription = if (capsLock) "Caps lock on" else "Shift" }
+                    is String -> v.text = if (up) t.uppercase() else t
+                }
+            }
+        }
     }
 
     private fun bottomRow(kh: Int) = row().apply {
@@ -516,7 +533,7 @@ class GhostIme : InputMethodService() {
             shift -> capsLock = true
             else -> shift = true
         }
-        render()
+        relabel()
     }
 
     /** One alternative types straight away; several show in the strip. */
@@ -645,7 +662,7 @@ class GhostIme : InputMethodService() {
         }
     }
 
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
 
     private fun tick(v: View) { if (prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
 
@@ -779,6 +796,7 @@ class GhostIme : InputMethodService() {
     )
 
     private companion object {
+        const val SHIFT = "shift"
         const val CLIP_TTL = 5 * 60_000L
 
         val LAYOUTS = mapOf(

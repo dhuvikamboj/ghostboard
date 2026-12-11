@@ -28,7 +28,15 @@ class SetupActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad * 2, pad, pad * 2) }
-        setContentView(ScrollView(this).apply { addView(body) })
+        setContentView(ScrollView(this).apply {
+            addView(body)
+            // Android 15+ draws edge to edge: keep content clear of the status and navigation bars.
+            setOnApplyWindowInsetsListener { v, ins ->
+                @Suppress("DEPRECATION")
+                v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
+                ins
+            }
+        })
     }
 
     override fun onResume() {
@@ -40,6 +48,10 @@ class SetupActivity : Activity() {
         body.removeAllViews()
         text("Ghostboard", 32f, bold = true)
         text("A keyboard that hides how you type, not just what.", 16f)
+        body.addView(EditText(this).apply {
+            hint = "Try it here"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        })
 
         // ---- setup ----
         val imm = getSystemService(InputMethodManager::class.java)
@@ -112,16 +124,12 @@ class SetupActivity : Activity() {
             "• Long-press a letter for its number, symbol or accents. Tap shift twice for caps lock.\n" +
             "• Long-press space to wipe everything learned (the encryption key is destroyed too).\n" +
             "• Tap the ghost to switch ghost and live for this field.", 15f)
-        body.addView(EditText(this).apply {
-            hint = "Try it here"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        })
     }
 
     private fun text(t: String, size: Float, bold: Boolean = false, dim: Boolean = false) = TextView(this).apply {
         text = t; textSize = size
         if (bold) typeface = Typeface.DEFAULT_BOLD
-        if (dim) alpha = 0.7f
+        setTextColor(if (dim) 0xFF9A9DA6.toInt() else 0xFFEDEDF0.toInt())
         setPadding(0, pad / 4, 0, pad / 4)
         body.addView(this)
     }
