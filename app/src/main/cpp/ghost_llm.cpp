@@ -60,6 +60,8 @@ Java_dev_ghostboard_Llm_nativeGenerate(JNIEnv *env, jobject, jbyteArray promptUt
     llama_memory_clear(llama_get_memory(g_ctx), true);
     auto sp = llama_sampler_chain_default_params();
     llama_sampler *smpl = llama_sampler_chain_init(sp);
+    // Small models loop ("bhi bhi bhi…") without this; it only counts tokens the model wrote.
+    llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.1f, 0.0f, 0.0f));
     if (temp <= 0) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {

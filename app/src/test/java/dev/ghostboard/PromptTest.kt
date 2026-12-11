@@ -11,6 +11,13 @@ class PromptTest {
         assertTrue(p.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
     }
 
+    @Test fun threadListsMessagesOldestFirst() {
+        val p = Prompt.thread(listOf("Coming Saturday?", "Bring the\nspeaker"), "yes, speaker is broken.")
+        assertTrue(p.startsWith("Messages I received, oldest first:\n1. Coming Saturday?\n2. Bring the speaker\n"))
+        assertTrue(p.contains("What I want to say: yes, speaker is broken. Use"))
+        assertTrue(!Prompt.thread(listOf("hi"), " ").contains("What I want"))
+    }
+
     @Test fun cleanStripsChatter() {
         assertEquals("I am going home.", Prompt.clean("Here is the corrected text:\n\"I am going home.\""))
         assertEquals("ok", Prompt.clean("<think>hmm</think>\nok<|im_end|>"))

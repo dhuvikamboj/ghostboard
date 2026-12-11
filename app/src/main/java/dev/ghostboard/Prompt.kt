@@ -17,10 +17,22 @@ object Prompt {
     const val REPLIES = "Write 3 short replies I could send back to this message: one saying yes, one saying no, " +
         "and one asking a question. Use the message's language and alphabet. One reply per line, no labels or quotes."
 
+    /**
+     * One reply to several messages, oldest first, optionally saying what [notes] says.
+     * ponytail: English replies are good; Qwen3.5-0.8B can't compose Hinglish ones (it echoes the messages).
+     */
+    fun thread(msgs: List<String>, notes: String) = buildString {
+        append("Messages I received, oldest first:\n")
+        msgs.forEachIndexed { i, m -> append(i + 1).append(". ").append(m.replace('\n', ' ').take(400)).append('\n') }
+        append("\nWrite one reply I could send that answers all of them.")
+        if (notes.isNotBlank()) append(" What I want to say: ").append(notes.trim().trimEnd('.')).append('.')
+        append(" Use their language. Output only the reply.")
+    }
+
     /** Qwen-style ChatML, with thinking turned off (the empty think block is what Qwen3.5's own template emits). */
     fun chatml(instruction: String, text: String) =
         "<|im_start|>system\nYou are a careful writing assistant.<|im_end|>\n" +
-            "<|im_start|>user\n$instruction\n\n$text<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            "<|im_start|>user\n$instruction${if (text.isEmpty()) "" else "\n\n$text"}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
     /** Drops stray think tags, a leading "Here is…:" line and wrapping quotes. */
     fun clean(s: String): String {

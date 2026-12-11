@@ -88,6 +88,7 @@ class GhostIme : InputMethodService() {
     private var notesOpen = false
     private var lang = "en"
     private val lexes = HashMap<String, Lexicon>()   // loaded languages; lex is the one in use
+    private var picked: MutableSet<Clip>? = null   // clips ticked for 💬, while the picker is open
     private var choices: List<String>? = null    // AI answers, shown in place of the keys; tap one to use it
     private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
     private var reading: String? = null         // an opened secret message, shown in place of the keys
@@ -271,7 +272,7 @@ class GhostIme : InputMethodService() {
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
-        ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null
+        ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null; picked = null
         blur = prefs.blur
         shortcuts = runCatching { Shortcuts.load(this) }.getOrDefault(emptyMap())
         prefs.forgetDays.takeIf { it > 0 }?.let { lex?.forget(it) }
@@ -661,6 +662,7 @@ class GhostIme : InputMethodService() {
         if (reading != null) { renderReader(); drawStrip(); return }
         if (notesOpen) { renderNotes(); drawStrip(); return }
         if (choices != null) { renderChoices(); drawStrip(); return }
+        if (picked != null) { renderPicker(); drawStrip(); return }
         if (tools) { renderTools(); drawStrip(); return }
         val kh = prefs.keyHeight
         if (prefs.numberRow && !symbols) keys.addView(row().apply {
@@ -715,7 +717,7 @@ class GhostIme : InputMethodService() {
     /** Asks for a passphrase in the strip. Keys type into the keyboard only; ⏎ or OK hands it to [then]. */
     private fun askFor(prompt: String, hidden: Boolean = true, then: (String) -> Unit) {
         word.clear(); tools = false; emoji = false; symbols = false; shift = false; capsLock = false; pasteAsk = null
-        notesOpen = false; reading = null; choices = null
+        notesOpen = false; reading = null; choices = null; picked = null
         ask = Ask(prompt, hidden, then)
         render()
     }
@@ -842,11 +844,52 @@ class GhostIme : InputMethodService() {
         runAi("✨ Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
     }
 
+    /** 💬: with several copies in the history, tick the messages to answer first; with one, go straight on. */
     private fun suggestReplies() {
-        val copied = runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-        if (copied.isNullOrBlank()) return say("Copy the message you want to reply to, then tap 💬.")
+        if (!Llm.installed(this)) return say("Load an AI model in Ghostboard's settings first.")
+        if (clips.size > 1) { tools = false; picked = mutableSetOf(clips[0]); render(); return }
+        val copied = clips.firstOrNull()?.text
+            ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+        if (copied.isNullOrBlank()) return say("Copy the messages you want to reply to, then tap 💬.")
+        draftReply(listOf(copied))
+    }
+
+    /** Asks what you want to say (optional), then drafts. With nothing to say and one message: 3 quick replies. */
+    private fun draftReply(msgs: List<String>) = askFor("What do you want to say? (optional) ⏎", hidden = false) { notes ->
         choiceRange = null
-        runAi("💬 Thinking, on this phone…") { Llm.chat(this, Prompt.REPLIES, "Message: " + copied.take(1000), temp = 0.5f)?.let(Prompt::replies) }
+        runAi("💬 Thinking, on this phone…") {
+            if (notes.isBlank() && msgs.size == 1)
+                Llm.chat(this, Prompt.REPLIES, "Message: " + msgs[0].take(1000), temp = 0.5f)?.let(Prompt::replies)
+            else {
+                // One greedy draft: a sampled second one at 0.7 contradicted the notes in testing.
+                Llm.chat(this, Prompt.thread(msgs, notes), "", maxTokens = 120)?.let(::listOf)
+            }
+        }
+    }
+
+    /** Copied messages, oldest first, to tick. Only the in-memory history: nothing is read from the chat itself. */
+    private fun renderPicker() {
+        val kh = prefs.keyHeight
+        val sel = picked ?: return
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (cl in clips.reversed()) list.addView(TextView(this).apply {
+            val on = cl in sel
+            text = (if (on) "☑  " else "☐  ") + cl.text.replace('\n', ' ')
+            setTextColor(c.ink); textSize = 15f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(14), dp(10), dp(14), dp(10)); background = pill(if (on) c.accent else c.key)
+            if (on) setTextColor(c.bg)
+            setOnClickListener { tick(it); if (!sel.remove(cl)) sel.add(cl); render() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+        keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
+        keys.addView(row().apply {
+            addView(key("Cancel", special = true, h = kh) { picked = null; render(); autoShift() })
+            addView(key(if (sel.isEmpty()) "Tick messages" else "Reply to ${sel.size}", 2f, special = true, h = kh) {
+                if (sel.isEmpty()) return@key
+                val msgs = clips.reversed().filter { it in sel }.map { it.text }
+                picked = null
+                draftReply(msgs)
+            })
+        })
     }
 
     /** AI answers stay in the keyboard until you tap one, so the app never sees a version you didn't pick. */
