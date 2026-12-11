@@ -67,7 +67,8 @@ class GhostIme : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         Thread {
-            val l = Lexicon(Lexicon.parse(assets.open("words_en.txt").bufferedReader().use { it.readText() }))
+            fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
+            val l = Lexicon(Lexicon.parse(asset("words_en.txt")), Lexicon.parsePairs(asset("pairs_en.txt")))
             runCatching {
                 l.restore(
                     if (store.exists()) store.readText() else "",

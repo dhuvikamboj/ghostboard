@@ -7,7 +7,10 @@ import org.junit.Test
 import java.io.File
 
 class LexiconTest {
-    private val lex = Lexicon(Lexicon.parse(File("src/main/assets/words_en.txt").readText()))
+    private val lex = Lexicon(
+        Lexicon.parse(File("src/main/assets/words_en.txt").readText()),
+        Lexicon.parsePairs(File("src/main/assets/pairs_en.txt").readText()),
+    )
 
     @Test fun fixesCommonTypos() {
         assertEquals("the", lex.correct("teh"))
@@ -53,5 +56,19 @@ class LexiconTest {
         val r = Lexicon(emptyMap()).apply { restore(l.dumpUser(), l.dumpPairs()) }
         assertEquals(1, r.pairs["good"]?.get("morning"))
         assertEquals(1, r.user["morning"])
+    }
+
+    @Test fun bundledPairsPredictFromDayOne() {
+        assertEquals("to", lex.predict("want")[0])
+        assertEquals("you", lex.predict("thank")[0])
+        assertEquals("I", lex.predict(null)[0])          // sentence start
+        assertEquals("you", lex.complete("y", "see")[0])  // context steers completion
+    }
+
+    @Test fun yourHabitsBeatBundledPairs() {
+        val l = Lexicon(mapOf("to" to 10L, "pizza" to 1L), mapOf("want" to listOf("to" to 500)))
+        assertEquals("to", l.predict("want")[0])
+        l.learn("want", "pizza")
+        assertEquals("pizza", l.predict("want")[0])
     }
 }

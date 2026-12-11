@@ -6,20 +6,23 @@ import kotlin.math.ln
  * Offline autocorrect, completion and next-word prediction. Pure Kotlin, unit-tested.
  * Base word frequencies ship in the APK; everything learned from the user stays on the device.
  */
-class Lexicon(base: Map<String, Long>) {
+class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<String, Int>>> = emptyMap()) {
     private val freq = base
     private val sorted = base.keys.sorted()
     private val top = base.entries.sortedByDescending { it.value }.take(20).map { it.key }
 
     val user = HashMap<String, Int>()                    // word -> times typed
-    val pairs = HashMap<String, HashMap<String, Int>>()  // previous word -> next word -> times
+    val pairs = HashMap<String, HashMap<String, Int>>()  // previous word (or START) -> next word -> times
 
     fun known(w: String) = w in freq || w in user
 
-    private fun score(w: String, prev: String?): Double =
-        ln(1.0 + (freq[w] ?: 0L)) +
+    private fun score(w: String, prev: String?): Double {
+        val p = prev ?: START
+        return ln(1.0 + (freq[w] ?: 0L)) +
             3 * ln(1.0 + (user[w] ?: 0)) +
-            4 * ln(1.0 + (prev?.let { pairs[it]?.get(w) } ?: 0))
+            4 * ln(1.0 + (pairs[p]?.get(w) ?: 0)) +
+            1.5 * ln(1.0 + (seed[p]?.firstOrNull { it.first == w }?.second ?: 0))
+    }
 
     /** The word to replace [typed] with, or null to leave it alone. */
     fun correct(typed: String, prev: String? = null): String? {
@@ -50,17 +53,19 @@ class Lexicon(base: Map<String, Long>) {
         return out.sortedByDescending { score(it, prev) }.take(n).map { matchCase(prefix, it) }
     }
 
-    /** Likely next words after [prev]: learned pairs first, then the most common words. */
+    /** Likely next words after [prev] (null = sentence start): your own pairs, then bundled pairs, then common words. */
     fun predict(prev: String?, n: Int = 3): List<String> {
-        val learned = prev?.let { pairs[it] }?.entries?.sortedByDescending { it.value }?.map { it.key }.orEmpty()
-        return (learned + top).distinct().filter { it != prev }.take(n).map(::fixI)
+        val p = prev ?: START
+        val learned = pairs[p]?.entries?.sortedByDescending { it.value }?.map { it.key }.orEmpty()
+        val seeded = seed[p]?.map { it.first }.orEmpty()
+        return (learned + seeded + top).distinct().filter { it != prev }.take(n).map(::fixI)
     }
 
     fun learn(prev: String?, word: String) {
         val w = word.lowercase()
         if (w.length < 2 || !w.all { it.isLetter() || it == '\'' }) return
         user.merge(w, 1, Int::plus)
-        if (prev != null) pairs.getOrPut(prev) { HashMap() }.merge(w, 1, Int::plus)
+        pairs.getOrPut(prev ?: START) { HashMap() }.merge(w, 1, Int::plus)
     }
 
     fun wipe() { user.clear(); pairs.clear() }
@@ -76,6 +81,19 @@ class Lexicon(base: Map<String, Long>) {
     }
 
     companion object {
+        const val START = "^"
+
+        /** Lines of "prev<TAB>next:count,next:count", best first. */
+        fun parsePairs(text: String): Map<String, List<Pair<String, Int>>> = HashMap<String, List<Pair<String, Int>>>().apply {
+            text.lineSequence().forEach { l ->
+                val tab = l.indexOf('\t')
+                if (tab > 0) put(l.substring(0, tab), l.substring(tab + 1).split(',').mapNotNull { e ->
+                    val c = e.lastIndexOf(':')
+                    if (c > 0) e.substring(0, c) to (e.substring(c + 1).toIntOrNull() ?: 0) else null
+                })
+            }
+        }
+
         /** Lines of "word count". */
         fun parse(text: String): Map<String, Long> = HashMap<String, Long>().apply {
             text.lineSequence().forEach { l ->
