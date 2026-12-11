@@ -50,6 +50,17 @@ object Prompt {
         return keep.joinToString("\n") { it.removeSuffix(": short reason") }.ifEmpty { "No mistakes found." }
     }
 
+    // Bullets: a bullet list from a message, or one or two sentences from a list. The grammar keeps "• " lines.
+    const val BULLETS = "Turn the text into a short bullet list of its main points, a few words each. Keep its language."
+    const val UNLIST = "Turn the list into one or two natural sentences. Keep its language. Output only the sentences."
+    const val BULLET_LINES = "root ::= item (\"\\n\" item){1,6}\nitem ::= \"• \" [^\\n•]{2,90}\n"
+
+    /** Mostly lines starting with a bullet or a number: turn it back into sentences. */
+    fun isList(t: String): Boolean {
+        val lines = t.lines().filter { it.isNotBlank() }
+        return lines.size >= 2 && lines.count { it.trimStart().contains(Regex("^([-*•]|\\d+[.)])\\s")) } * 2 >= lines.size
+    }
+
     const val REPLIES = "The text is a message I received. Write 3 short replies I could send back: one saying yes, one saying no, " +
         "and one asking a question. Use the message's language and alphabet. One reply per line, no labels or quotes."
 

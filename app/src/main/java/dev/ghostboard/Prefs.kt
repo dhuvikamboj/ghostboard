@@ -15,6 +15,7 @@ class Prefs(private val ctx: Context) {
     var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
     /** Key look: rounded, square, bubble, outline or flat. */
     var keyStyle: String get() = p.getString("keyStyle", "rounded")!!; set(v) = p.edit().putString("keyStyle", v).apply()
+    var swipeUp: Boolean get() = p.getBoolean("swipeUp", true); set(v) = p.edit().putBoolean("swipeUp", v).apply()
     var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
     /** The day you got together (epoch day), or -1. */
     var together: Long get() = p.getLong("together", -1); set(v) = p.edit().putLong("together", v).apply()

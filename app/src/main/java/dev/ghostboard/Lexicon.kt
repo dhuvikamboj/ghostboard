@@ -10,6 +10,13 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     private val freq = base
     private val sorted = base.keys.sorted()
     private val top = base.entries.sortedByDescending { it.value }.take(20).map { it.key }
+    // Speed: both of these used to scan thousands of words on every key press (see complete and correct).
+    private val byLen: Map<Int, List<String>> by lazy { base.keys.groupBy { it.length } }
+    /** The 40 most common words for each one- and two-letter start. */
+    private val startTop: Map<String, List<String>> by lazy {
+        (base.entries.groupBy { it.key.take(1) } + base.entries.filter { it.key.length > 1 }.groupBy { it.key.take(2) })
+            .mapValues { (_, e) -> e.sortedByDescending { it.value }.take(40).map { it.key } }
+    }
     /** Letters corrections may use: a-z, or the whole Unicode block of an Indic word list (letters and vowel signs). */
     private val alpha: List<Char> = base.keys.firstNotNullOfOrNull { w -> w.firstOrNull { it.code in 0x0900..0x0DFF } }
         ?.let { c -> val b = c.code and 0xFF80; (b..b + 0x7F).map(Int::toChar).filter { it.wordChar() && !it.isDigit() } }
@@ -42,17 +49,18 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     }
 
     /** The word to replace [typed] with, or null to leave it alone. */
-    fun correct(typed: String, prev: String? = null): String? {
+    @Synchronized fun correct(typed: String, prev: String? = null): String? {
         val w = typed.lowercase()
         CONTRACTIONS[w]?.let { return matchCase(typed, it) }
         if (w == "i") return "I"
         if (w.length < 3 || !w.all { it in alpha } || known(w)) return null
         if (typed.length > 1 && typed.drop(1).any(Char::isUpperCase) && !typed.all(Char::isUpperCase)) return null
         val near = edits1(w, alpha).filter(::known)
-        // ponytail: edits2 brute force (~200k strings for long words). SymSpell-style delete index if it ever lags.
+        // Two edits away: a bounded edit-distance check over words of similar length. Generating every two-edit
+        // string instead (up to 300k per call) took 50-250 ms per key on a phone and made typing lag.
         val cands = near.ifEmpty {
-            if (w.length < 5 || !latin) emptyList()  // ponytail: no edits2 for Indic scripts (~60 letters makes it slow)
-            else buildSet { for (e in edits1(w, alpha)) for (e2 in edits1(e, alpha)) if (known(e2)) add(e2) }.toList()
+            if (w.length < 5 || !latin) emptyList()  // ponytail: no edits2 for Indic scripts
+            else ((w.length - 2)..(w.length + 2)).flatMap { byLen[it].orEmpty() }.plus(user.keys).filter { within2(w, it) }
         }
         val penalty = if (near.isEmpty()) 3.0 else 0.0
         return cands.maxByOrNull { score(it, prev) + keyBonus(w, it) - penalty }?.let { matchCase(typed, it) }
@@ -65,26 +73,33 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     }
 
     /** Words starting with [prefix], best first. */
-    fun complete(prefix: String, prev: String?, n: Int = 3): List<String> {
+    @Synchronized fun complete(prefix: String, prev: String?, n: Int = 3): List<String> {
         val p = prefix.lowercase()
         if (p.isEmpty()) return emptyList()
         val out = HashSet<String>()
-        var i = sorted.binarySearch(p).let { if (it < 0) -it - 1 else it }
-        while (i < sorted.size && sorted[i].startsWith(p)) out += sorted[i++]
+        if (p.length <= 2) {
+            // One or two letters match thousands of words: take the most common ones, plus what usually follows [prev].
+            out += startTop[p].orEmpty()
+            pairs[prev ?: START]?.keys?.filterTo(out) { it.startsWith(p) }
+            seed[prev ?: START]?.forEach { (w, _) -> if (w.startsWith(p)) out += w }
+        } else {
+            var i = sorted.binarySearch(p).let { if (it < 0) -it - 1 else it }
+            while (i < sorted.size && sorted[i].startsWith(p)) out += sorted[i++]
+        }
         user.keys.filterTo(out) { it.startsWith(p) }
         out -= p
         return out.sortedByDescending { score(it, prev) }.take(n).map { matchCase(prefix, it) }
     }
 
     /** Likely next words after [prev] (null = sentence start): your own pairs, then bundled pairs, then common words. */
-    fun predict(prev: String?, n: Int = 3): List<String> {
+    @Synchronized fun predict(prev: String?, n: Int = 3): List<String> {
         val p = prev ?: START
         val learned = pairs[p]?.entries?.sortedByDescending { it.value }?.map { it.key }.orEmpty()
         val seeded = seed[p]?.map { it.first }.orEmpty()
         return (learned + seeded + top).distinct().filter { it != prev }.take(n).map(::fixI)
     }
 
-    fun learn(prev: String?, word: String, day: Int = today()) {
+    @Synchronized fun learn(prev: String?, word: String, day: Int = today()) {
         val w = word.lowercase()
         if (w.length < 2 || !w.all { (it.isLetter() || it.wordChar()) && !it.isDigit() }) return
         user.merge(w, 1, Int::plus)
@@ -92,10 +107,10 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         pairs.getOrPut(prev ?: START) { HashMap() }.merge(w, 1, Int::plus)
     }
 
-    fun wipe() { user.clear(); pairs.clear(); seen.clear() }
+    @Synchronized fun wipe() { user.clear(); pairs.clear(); seen.clear() }
 
     /** Forget learned words not typed for more than [days] days, and the pairs they appear in. */
-    fun forget(days: Int, day: Int = today()) {
+    @Synchronized fun forget(days: Int, day: Int = today()) {
         val old = user.keys.filter { day - (seen[it] ?: day) > days }.toSet()
         if (old.isEmpty()) return
         user -= old; seen -= old; pairs -= old
@@ -106,7 +121,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     fun dumpUser() = user.entries.joinToString("\n") { "${it.key}\t${it.value}\t${seen[it.key] ?: today()}" }
     fun dumpPairs() = pairs.entries.joinToString("\n") { (a, m) -> m.entries.joinToString("\n") { "$a\t${it.key}\t${it.value}" } }
 
-    fun restore(userText: String, pairsText: String) {
+    @Synchronized fun restore(userText: String, pairsText: String) {
         // Files saved before auto-forget have no day: count them as typed today.
         userText.lineSequence().map { it.split('\t') }.filter { it.size in 2..3 }
             .forEach { user[it[0]] = it[1].toIntOrNull() ?: 0; seen[it[0]] = it.getOrNull(2)?.toIntOrNull() ?: today() }
@@ -170,6 +185,23 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
                     add(a + c + b)
                 }
             }
+        }
+
+        /** Edit distance (with swaps of neighbours) of at most 2, giving up as soon as it can't be. */
+        fun within2(a: String, b: String): Boolean {
+            if (kotlin.math.abs(a.length - b.length) > 2) return false
+            var p2 = IntArray(b.length + 1); var p1 = IntArray(b.length + 1) { it }; var cur = IntArray(b.length + 1)
+            for (i in 1..a.length) {
+                cur[0] = i; var best = i
+                for (j in 1..b.length) {
+                    var d = minOf(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                    if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d = minOf(d, p2[j - 2] + 1)
+                    cur[j] = d; if (d < best) best = d
+                }
+                if (best > 2) return false
+                val t = p2; p2 = p1; p1 = cur; cur = t
+            }
+            return p1[b.length] <= 2
         }
 
         private fun fixI(w: String) = if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else w

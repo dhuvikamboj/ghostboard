@@ -18,6 +18,7 @@ import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
@@ -51,6 +52,12 @@ import kotlin.random.Random
  */
 class GhostIme : InputMethodService() {
     private val h = Handler(Looper.getMainLooper())
+    // Suggestions are worked out here, off the UI thread, so a key press only has to show the letter.
+    private val worker by lazy { Handler(HandlerThread("suggest").apply { start() }.looper) }
+    private var chipGen = 0
+    private var chipKey: String? = null                       // what chipList was worked out for
+    private var chipList: List<Pair<String, Boolean>> = emptyList()
+    private var wordLabel: TextView? = null                   // the strip's word, updated in place while typing
     private val prefs by lazy { Prefs(this) }
     private var c = DARK                   // colours of the current theme
 
@@ -67,6 +74,7 @@ class GhostIme : InputMethodService() {
     private var shift = false
     private var capsLock = false
     private var symbols = false
+    private var symPage = 0                // 0: numbers and common symbols, 1: the rest (=\< to switch)
     private var emoji = false              // emoji panel instead of keys
     private var emojiTab = 0
     private var sensitive = false          // password / number field: no guard, no correction, no learning
@@ -103,6 +111,7 @@ class GhostIme : InputMethodService() {
     private var picked: MutableSet<Clip>? = null   // clips ticked for 💬, while the picker is open
     private var choices: List<String>? = null    // AI answers, shown in place of the keys; tap one to use it
     private var pin: List<String>? = null          // a PIN field's digits, shuffled each time it opens
+    private var numPad = false; private var phonePad = false  // number and phone fields get a big number pad
     private var fixOffer: Pair<String, String>? = null  // fix as you type: (the sentence as typed, the AI's version)
     @Volatile private var fixBusy = false
     private var aiRunning = false
@@ -333,9 +342,11 @@ class GhostIme : InputMethodService() {
             v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
             v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+        phonePad = cls == InputType.TYPE_CLASS_PHONE
+        numPad = phonePad || cls == InputType.TYPE_CLASS_NUMBER
         pin = if (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD && prefs.scramblePin)
             "0123456789".map { it.toString() }.shuffled(java.security.SecureRandom()) else null
-        fixOffer = null; emojiQuery = null
+        fixOffer = null; emojiQuery = null; chipKey = null; chipList = emptyList()
         nicks = prefs.nicknames.map { it.lowercase() }.toSet()
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
@@ -377,7 +388,7 @@ class GhostIme : InputMethodService() {
         if (countKeys && ch.length == 1 && ch[0].lowercaseChar() in 'a'..'z') ch[0].lowercaseChar().let { keyHits[it] = (keyHits[it] ?: 0) + 1 }
         flash = null; stripActs = null; undo = null; accents = emptyList(); clipsOpen = false; pasteAsk = null; endSwipe()
         if (smartPair(ch)) return
-        word.append(if (shift || capsLock) shifted(ch) else ch)
+        word.append(if ((shift || capsLock) && !symbols) shifted(ch) else ch)  // π stays π on the symbols page
         if (ghost && ask == null) hiddenKeys++
         stroke()
         if (shift && !capsLock) { shift = false; relabel() }
@@ -430,7 +441,27 @@ class GhostIme : InputMethodService() {
 
     private fun update() {
         if (!ghost && ask == null) currentInputConnection?.setComposingText(word, 1)
+        // Fast path while typing a word: change the word's text in place; suggestions follow from the worker.
+        val wl = wordLabel
+        if (wl != null && word.length > 1 && hold == null && ask == null && flash == null && stripActs == null && accents.isEmpty()) {
+            wl.text = if (blur && ghost) "•".repeat(word.length) else word.toString()
+            if (chipKey != chipKeyNow()) requestChips()
+            return
+        }
         drawStrip()
+    }
+
+    private fun chipKeyNow() = "$lang|$word|$prev|$skip|$auto|$sensitive|${swipeAlts.joinToString(",")}|${lex != null}"
+
+    /** Works out suggestions on the worker 30 ms after the last key (newest request wins), then shows them. */
+    private fun requestChips() {
+        val key = chipKeyNow(); val g = ++chipGen
+        val w = word.toString(); val p = prev; val alts = swipeAlts; val sk = skip
+        worker.removeCallbacksAndMessages(null)
+        worker.postDelayed({
+            val r = runCatching { chips(w, p, alts, sk) }.getOrDefault(emptyList())
+            h.post { if (g == chipGen) { chipKey = key; chipList = r; drawStrip() } }
+        }, 30)
     }
 
     private fun del() {
@@ -780,6 +811,7 @@ class GhostIme : InputMethodService() {
         prefs.askSaved = emptyList(); fixOffer = null
         prefs.together = -1; prefs.nicknames = emptyList(); prefs.loveNotes = Love.NOTES; nicks = emptySet()
         java.io.File(noBackupFilesDir, Love.KEY_FILE).delete()
+        Style.wipe(this)
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
@@ -791,10 +823,11 @@ class GhostIme : InputMethodService() {
     // ---- learning ----
 
     /** Strip chips: (text, isAutocorrect). Predictions when no word is typed, else correction + completions. */
-    private fun chips(): List<Pair<String, Boolean>> {
+    /** Runs on the worker thread: reads only its arguments, the lexicon (synchronized) and settings for this field. */
+    private fun chips(word: String, prev: String?, swipeAlts: List<String>, skip: String?): List<Pair<String, Boolean>> {
         if (ask != null) return emptyList()
         if (!sensitive) {
-            val w = word.toString()
+            val w = word
             val sum = if (w.length > 1 && w[0] == '=') Calc.eval(w.substring(1))?.let(Calc::fmt) else null
             val more = if (sum == null && w.length > 1 && w[0] == '=') w.substring(1).let { Calc.date(it) ?: Calc.roll(it) } else null
             (sum ?: more ?: Calc.convert(w))?.let { return listOf(it to false) }
@@ -806,10 +839,10 @@ class GhostIme : InputMethodService() {
         if (!auto) return emptyList()
         if (word.isEmpty() && swipeAlts.isNotEmpty()) return swipeAlts.map { it to false }
         if (word.isEmpty()) return l.predict(prev).map { it to false }
-        val typed = word.toString()
+        val typed = word
         val core = typed.trimEnd { !it.wordChar() }
         if (core != typed) return emptyList()
-        val fix = if (typed != skip) l.correct(core, prev)?.takeIf { it != core } else null
+        val fix = if (typed != skip && core.lowercase() !in nicks) l.correct(core, prev)?.takeIf { it != core } else null
         val comp = l.complete(core, prev).filter { it != fix }
         return (listOfNotNull(fix?.let { it to true }) + comp.map { it to false }).take(3)
     }
@@ -844,12 +877,13 @@ class GhostIme : InputMethodService() {
         if (picked != null) { renderPicker(); drawStrip(); return }
         if (tools) { renderTools(); drawStrip(); return }
         if (pin != null && symbols) { renderPin(); drawStrip(); return }
+        if (numPad && symbols) { renderPad(); drawStrip(); return }
         val kh = keyH
         if (prefs.numberRow && !symbols) keys.addView(row().apply {
             for (d in "1234567890") addView(key(d.toString(), h = kh * 4 / 5) { type(d.toString()) })
         })
         val split = prefs.splitKeys && resources.configuration.screenWidthDp >= 600  // landscape phones, tablets
-        for ((i, line) in (if (symbols) SYMS else rows()).withIndex()) {
+        for ((i, line) in (if (symbols) (if (symPage == 1) SYMS2 else SYMS) else rows()).withIndex()) {
             val r = row()
             if (i == 1 && !symbols && line.length == 9) r.setPadding(dp(18), 0, dp(18), 0)
             if (indic && !symbols && i < 2) r.setPadding(0, 0, 0, 0)
@@ -861,7 +895,9 @@ class GhostIme : InputMethodService() {
                     "⇧" -> key(if (capsLock) "⇪" else if (shift) "⬆" else "⇧", 1.5f, special = true,
                         desc = if (capsLock) "Caps lock on" else "Shift") { shiftTap() }.apply { tag = SHIFT }
                     "⌫" -> key("⌫", 1.5f, special = true, desc = "Delete", repeat = true) {}
-                    else -> key(if (shift || capsLock) shifted(s) else s, h = kh,
+                    "⇄" -> key(if (symPage == 0) "=\\<" else "?123", 1.5f, special = true,
+                        desc = if (symPage == 0) "More symbols" else "Numbers and symbols") { symPage = 1 - symPage; render() }
+                    else -> key(if ((shift || capsLock) && !symbols) shifted(s) else s, h = kh,
                         longPress = ALTS[ch]?.let { { longPress(it) } }) { type(s) }
                         .apply { if (!symbols && ch.wordChar() && ch != '\'') tag = s }
                 })
@@ -983,6 +1019,21 @@ class GhostIme : InputMethodService() {
         val ask = { askFor("Passphrase to open, then ⏎") { pw -> open(pw) { say("Wrong passphrase, or the message was changed.") } } }
         // Sealed with our key? Opens without asking; anything else asks as before.
         ourKey()?.let { k -> open(k, ask) } ?: ask()
+    }
+
+    /** Our code: your message in letters only someone with our key can read. Shown as a choice, like AI answers. */
+    private fun codeWrite() {
+        val k = ourKey() ?: return say("Set our key in Ghostboard's settings first.")
+        val text = target() ?: return
+        choices = listOf(Code.encode(text, k)); flash = "In our code. Tap it to use it."; tools = false; render()
+    }
+
+    private fun codeRead() {
+        val k = ourKey() ?: return say("Set our key in Ghostboard's settings first.")
+        val src = currentInputConnection?.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
+            ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+        if (src.isNullOrBlank()) return say("Copy a coded message first, then tap Decode.")
+        flash = null; reading = "In plain words:\n\n" + Code.decode(src, k); render()
     }
 
     /** Hides a secret, optionally sealed, inside the message as invisible characters. */
@@ -1181,7 +1232,7 @@ class GhostIme : InputMethodService() {
         val et = fieldText()
         choiceRange = et?.let { (it.startOffset + it.selectionEnd).let { c -> c until c } }
         val gap = if (text.last().isWhitespace()) "" else " "
-        runAi("Writing…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90, grammar = Prompt.LINE)?.let { listOf(gap + it) } }
+        runAi("Writing…") { Llm.chat(this, Prompt.CONTINUE + myStyle(), text, maxTokens = 90, grammar = Prompt.LINE)?.let { listOf(gap + it) } }
     }
 
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
@@ -1190,6 +1241,16 @@ class GhostIme : InputMethodService() {
         val text = target() ?: return
         runAi("Writing…") {
             Llm.chat(this, Prompt.MISS_YOU, text, maxTokens = 40, grammar = Prompt.LINE)?.let { listOf(text.trimEnd() + " " + it) }
+        }
+    }
+
+    /** A bullet list from a message, or sentences from a list. */
+    private fun bullets() {
+        val text = target() ?: return
+        val list = Prompt.isList(text)
+        runAi("Writing…") {
+            Llm.chat(this, if (list) Prompt.UNLIST else Prompt.BULLETS, text, maxTokens = 200,
+                grammar = if (list) Prompt.LINE else Prompt.BULLET_LINES)?.let(::listOf)
         }
     }
 
@@ -1237,15 +1298,18 @@ class GhostIme : InputMethodService() {
         draftReply(listOf(copied))
     }
 
+    /** Your saved style, described for the prompt ("" when none is saved). */
+    private fun myStyle() = Style.describe(Style.load(this))
+
     /** Asks what you want to say (optional), then drafts. With nothing to say and one message: 3 quick replies. */
     private fun draftReply(msgs: List<String>) = askFor("What do you want to say? (optional) ⏎", hidden = false) { notes ->
         choiceRange = null
         runAi("Thinking…") {
             if (notes.isBlank() && msgs.size == 1)
-                Llm.chat(this, Prompt.REPLIES, msgs[0].take(1000), temp = 0.5f, grammar = Prompt.THREE_LINES)?.let(Prompt::replies)
+                Llm.chat(this, Prompt.REPLIES + myStyle(), msgs[0].take(1000), temp = 0.5f, grammar = Prompt.THREE_LINES)?.let(Prompt::replies)
             else {
                 // One greedy draft: a sampled second one at 0.7 contradicted the notes in testing.
-                Llm.chat(this, Prompt.thread(notes), Prompt.messages(msgs), maxTokens = 120, grammar = Prompt.LINE)?.let(::listOf)
+                Llm.chat(this, Prompt.thread(notes) + myStyle(), Prompt.messages(msgs), maxTokens = 120, grammar = Prompt.LINE)?.let(::listOf)
             }
         }
     }
@@ -1422,6 +1486,7 @@ class GhostIme : InputMethodService() {
                     tile(null, "Friendly", "Rewrite to sound warm and friendly") { rewrite(friendly) },
                     tile(null, "Shorter", "Rewrite to be shorter") { rewrite(shorter) },
                     tile(null, "Emoji-ify", "Add fitting emoji to your message") { rewrite(Prompt.EMOJIFY) },
+                    tile(null, "Bullets", "Turn into a bullet list, or a list into sentences") { bullets() },
                     tile("✎", "Ask", "Tell the AI what to do with your text, or what to write") { askAi() },
                     tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
@@ -1446,6 +1511,13 @@ class GhostIme : InputMethodService() {
                 tile("📝", "Notes", "Private notes, kept on this phone") { openNotes() },
                 tile("🎲", "Password", "Insert a strong password") { insertPassword() },
                 tile("🔑", "Passphrase", "Insert a passphrase of random words") { insertPassphrase() },
+                tile("📋", "Clips", "Your recent copies and pins") {
+                    when {
+                        clips.isEmpty() && pins.isEmpty() -> say(if (prefs.clipHistory) "Nothing copied in the last 5 minutes, and no pins yet."
+                            else "Clipboard history is off in Ghostboard's settings.")
+                        else -> { tools = false; clipsOpen = true; render() }
+                    }
+                },
             )
             3 -> {
                 val (sweeter, flirty, apology) = Prompt.LOVE.values.toList()
@@ -1459,6 +1531,8 @@ class GhostIme : InputMethodService() {
                         ourKey()?.let { seal(it) } ?: say("Set our key in Ghostboard's settings first.")
                     },
                     tile("🔓", "Open", "Open a sealed message you copied") { openSealed() },
+                    tile(null, "Code", "Write in our secret code") { codeWrite() },
+                    tile(null, "Decode", "Read a coded message you copied") { codeRead() },
                     tile(null, "Together", "How long you've been together") {
                         builtin("us")?.let(::insert) ?: say("Set your date in Ghostboard's settings first.")
                     },
@@ -1525,8 +1599,13 @@ class GhostIme : InputMethodService() {
     }
 
     private fun bottomRow(kh: Int) = row().apply {
-        addView(key(if (symbols) "ABC" else "?123", 1.5f, special = true, h = kh) { symbols = !symbols; render(); autoShift() })
-        addView(key("☺", special = true, h = kh, desc = "Emoji") { emoji = true; render() })
+        addView(key(if (symbols) "ABC" else "?123", 1.5f, special = true, h = kh) { symbols = !symbols; symPage = 0; render(); autoShift() })
+        addView(key("☺", special = true, h = kh, desc = "Emoji") {
+            emoji = true
+            // Open on Recent once there is something in it (it sits after the search results, if any).
+            emojiTab = if (prefs.recentEmoji.isNotEmpty()) (if (emojiQuery != null) 1 else 0) else emojiTab.coerceAtLeast(if (emojiQuery != null) 2 else 1)
+            render()
+        })
         if (prefs.langs.size > 1) addView(key(Langs.get(lang).key, special = true, h = kh,
             desc = "Language: ${Langs.get(lang).name}. Tap for the next one") { switchLang() })
         addView(key(",", h = kh) { type(",") })
@@ -1547,6 +1626,25 @@ class GhostIme : InputMethodService() {
             addView(key("⏎", fill = c.accent, h = kh, desc = "Enter") { enter() })
         })
     }
+
+    /** Phone and number fields: a 3x4 pad with wide keys. ?123 opens the full symbols for anything else. */
+    private fun renderPad() {
+        val kh = keyH
+        fun k(t: String, alts: String? = null) = key(t, h = kh, longPress = alts?.let { { longPress(it) } }) { type(t) }.apply { textSize = 26f }
+        val side = listOf(
+            key("⌫", special = true, desc = "Delete", repeat = true, h = kh) {},
+            if (phonePad) k("+", "-()") else k("-"),
+            key("?123", special = true, h = kh, desc = "All symbols") { numPad = false; render() },
+            key("⏎", fill = c.accent, h = kh, desc = "Enter") { enter() },
+        )
+        val last = if (phonePad) listOf("*", "0", "#") else listOf(",", "0", ".")
+        listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), last).forEachIndexed { i, r ->
+            keys.addView(row().apply { r.forEach { addView(k(it, if (it == "0" && phonePad) "+" else null)) }; addView(side[i]) })
+        }
+    }
+
+    /** Swipe up on a letter: its long-press number or symbol (the hint drawn on the key). */
+    private fun swipeUp(ch: Char) { ALTS[ch]?.first()?.let { type(it.toString()) } }
 
     private fun shiftTap() {
         when {
@@ -1599,7 +1697,8 @@ class GhostIme : InputMethodService() {
         val kh = keyH
         val recent = prefs.recentEmoji
         val found = emojiQuery?.let { q -> listOf("🔍" to Emoji.search(q).ifEmpty { listOf("🤷") }) }.orEmpty()
-        val groups = found + (if (recent.isNotEmpty()) listOf("🕘" to recent) else emptyList()) + Emoji.GROUPS
+        // 🕘 Recent is always there (right after a search), so the other tabs don't move once you use an emoji.
+        val groups = found + listOf("🕘" to recent) + Emoji.GROUPS
         emojiTab = emojiTab.coerceIn(0, groups.size - 1)
         keys.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1616,6 +1715,9 @@ class GhostIme : InputMethodService() {
             })
         })
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (groups[emojiTab].second.isEmpty()) grid.addView(label("Emoji you use show up here.", c.dim, 0f).apply {
+            gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(96))
+        })
         val faces = groups[emojiTab].first == Emoji.KAOMOJI
         val cols = if (faces) 3 else 8
         groups[emojiTab].second.chunked(cols).forEach { line ->
@@ -1627,8 +1729,8 @@ class GhostIme : InputMethodService() {
                         background = pill(c.bg)
                         layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                         setOnClickListener {
-                            tick(it); insert(e)
-                            if (!incognito && !faces) prefs.recentEmoji = listOf(e) + (prefs.recentEmoji - e)
+                            // The grid isn't redrawn here, so Recent doesn't reorder under your finger.
+                            tick(it); insert(e); if (!faces) useEmoji(e)
                         }
                     })
                 }
@@ -1648,9 +1750,13 @@ class GhostIme : InputMethodService() {
         })
     }
 
+    /** Remembers an emoji for 🕘 Recent, except in incognito. */
+    private fun useEmoji(e: String) { if (!incognito) prefs.recentEmoji = listOf(e) + (prefs.recentEmoji - e) }
+
     private fun drawStrip() {
         if (!::strip.isInitialized) return
         strip.removeAllViews()
+        wordLabel = null
         val hit = hold
         strip.setBackgroundColor(if (hit != null) c.warn else c.bg)
         if (hit != null) {
@@ -1706,7 +1812,7 @@ class GhostIme : InputMethodService() {
             else -> modeShort()
         }
         strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
-            if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72) }
+            if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72); wordLabel = this }
             if (text == TOOLS_HINT) { setTextColor(c.accent); setOnClickListener { tools = true; prefs.seenTools = true; render() } }
         })
         val box = row()
@@ -1736,11 +1842,13 @@ class GhostIme : InputMethodService() {
             blur && ghost && word.isNotEmpty() && !word.startsWith(";") -> {}  // suggestions would give the word away
             else -> {
                 val alts = word.isEmpty() && swipeAlts.isNotEmpty()
-                chips().forEach { (s, fix) -> box.addView(chip(s, strong = fix) { if (alts) replaceSwipe(s) else { endSwipe(); pick(s) } }) }
+                // Last suggestions until the worker's new ones arrive (a few ms), so the strip doesn't flicker.
+                if (chipKey != chipKeyNow()) requestChips()
+                chipList.forEach { (s, fix) -> box.addView(chip(s, strong = fix) { if (alts) replaceSwipe(s) else { endSwipe(); pick(s) } }) }
                 val core = word.toString().trimEnd { !it.wordChar() }
                 if (core.isNotEmpty() && auto && !sensitive) {
                     translits[lang]?.get(core.lowercase())?.let { n -> box.addView(chip(n) { nativeWord(n) }) }
-                    EmojiWords.forWord(core)?.let { e -> box.addView(chip(e) { endSwipe(); pick(core); insert("$e ") }) }
+                    EmojiWords.forWord(core)?.let { e -> box.addView(chip(e) { endSwipe(); pick(core); insert("$e "); useEmoji(e) }) }
                 }
                 if (word.isEmpty() && (clips.isNotEmpty() || pins.isNotEmpty())) box.addView(chip("") { clipsOpen = true; drawStrip() }.apply { Icons.show(this, "📋", 20); contentDescription = "Clipboard history" })
             }
@@ -1801,14 +1909,27 @@ class GhostIme : InputMethodService() {
                 return true
             }
         }) else setOnClickListener { v -> tick(v); on() }
-        if (!repeat && !special && fill == null && text.length == 1 && prefs.keyPopup) setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> keys.preview(v as TextView)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> keys.preview(null)
+        // Letter and symbol keys: buzz on touch, type on lift even if the finger drifted off the key (a normal
+        // click is lost then, which fast typing does often). CANCEL comes when a swipe takes over: nothing typed.
+        if (!repeat && !special && fill == null && text.length == 1) {
+            var longFired = false
+            val lpRun = Runnable { longFired = true; keys.preview(null); longPress?.invoke() }
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        longFired = false; v.isPressed = true; tick(v)
+                        if (prefs.keyPopup) keys.preview(v as TextView)
+                        if (longPress != null) this@GhostIme.h.postDelayed(lpRun, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.isPressed = false; keys.preview(null); this@GhostIme.h.removeCallbacks(lpRun)
+                        if (!longFired) on()
+                    }
+                    MotionEvent.ACTION_CANCEL -> { v.isPressed = false; keys.preview(null); this@GhostIme.h.removeCallbacks(lpRun) }
+                }
+                true
             }
-            false  // still a normal click and long-press
-        }
-        longPress?.let { lp -> setOnLongClickListener { lp(); true } }
+        } else longPress?.let { lp -> setOnLongClickListener { lp(); true } }
     }
 
     private fun label(t: String, color: Int, weight: Float) = TextView(this).apply {
@@ -1862,6 +1983,8 @@ class GhostIme : InputMethodService() {
             strokeWidth = dp(5).toFloat(); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private var onLetter = false
+        private var downCh: Char? = null   // the letter a drag started on, for swipe-up
+        private val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT; textSize = dp(11).toFloat() }
         private var swiping = false
         private var shown: TextView? = null
         private val bubble = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1876,8 +1999,12 @@ class GhostIme : InputMethodService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pts.clear(); pts += Swipe.P(e.x, e.y); swiping = false
-                    onLetter = hold == null && ask == null && !indic && !emoji && !tools && keyAt(e.x, e.y) != null
+                    downCh = keyAt(e.x, e.y)?.first
+                    onLetter = hold == null && ask == null && !indic && !emoji && !tools && downCh != null
                 }
+                // A second finger down means fast typing, not a swipe. Without this, when the first finger lifted,
+                // the second one's moves looked like a long drag from the first key, and its letter was cancelled.
+                MotionEvent.ACTION_POINTER_DOWN -> if (!swiping) onLetter = false
                 MotionEvent.ACTION_MOVE -> if (onLetter) {
                     pts += Swipe.P(e.x, e.y)
                     if (hypot(e.x - pts[0].x, e.y - pts[0].y) > dp(26)) {
@@ -1901,7 +2028,12 @@ class GhostIme : InputMethodService() {
                 }
                 MotionEvent.ACTION_UP -> {
                     add(e.x, e.y); swiping = false; invalidate()
-                    onSwipe(pts.toList(), centers())
+                    // A short, straight drag up from a letter is swipe-up, not swipe typing.
+                    // ponytail: a swiped word whose path is one straight line up (rare) types the symbol instead.
+                    val f = pts.first(); val l = pts.last(); val up = f.y - l.y
+                    val ch = downCh
+                    if (ch != null && prefs.swipeUp && up > dp(30) && pts.all { abs(it.x - f.x) < dp(30) }) swipeUp(ch)
+                    else onSwipe(pts.toList(), centers())
                 }
                 MotionEvent.ACTION_CANCEL -> { swiping = false; invalidate() }
             }
@@ -1913,6 +2045,12 @@ class GhostIme : InputMethodService() {
         override fun dispatchDraw(cv: Canvas) {
             super.dispatchDraw(cv)
             if (swiping) cv.drawPath(trail, ink.apply { color = c.accent; alpha = 190 })
+            if (prefs.swipeUp && !indic) {
+                hint.color = c.dim
+                for ((ch, row, v) in letterKeys()) ALTS[ch.lowercaseChar()]?.first()?.let {
+                    cv.drawText(it.toString(), row.left + v.right - dp(5).toFloat(), row.top + v.top + dp(13).toFloat(), hint)
+                }
+            }
             val k = shown ?: return
             val row = k.parent as? View ?: return
             if (swiping || k.parent?.parent !== this) return
@@ -1957,7 +2095,9 @@ class GhostIme : InputMethodService() {
             "qwertz" to listOf("qwertzuiop", "asdfghjkl", "⇧yxcvbnm⌫"),
             "azerty" to listOf("azertyuiop", "qsdfghjklm", "⇧wxcvbn'⌫"),
         )
-        val SYMS = listOf("1234567890", "@#\$_&-+()/", "=*\"':;!?⌫")
+        // ⇄ is the key that switches between the two symbol pages.
+        val SYMS = listOf("1234567890", "@#\$_&-+()/", "⇄*\"':;!?%⌫")
+        val SYMS2 = listOf("~`|•√π÷×¶∆", "£€¥₹^°={}\\", "⇄©®™✓[]<>⌫")
 
         /** Long-press choices. The digits on the top row match Gboard's habit. */
         val ALTS: Map<Char, String> = mapOf(
@@ -1965,6 +2105,9 @@ class GhostIme : InputMethodService() {
             'i' to "8ìíîï", 'o' to "9òóôöõø", 'p' to "0", 'a' to "@àáâäãåæ", 's' to "#ßśš", 'd' to "$", 'f' to "%",
             'g' to "&", 'h' to "-", 'j' to "+", 'k' to "(", 'l' to ")", 'z' to "*žź", 'x' to "\"", 'c' to "'çćč",
             'v' to ":", 'b' to ";", 'n' to "!ñń", 'm' to "?",
+            // Symbols: long-press for their relatives.
+            '$' to "₹€£¥¢", '-' to "–—_", '"' to "“”«»", '\'' to "‘’", '!' to "¡", '?' to "¿", '*' to "★†",
+            '%' to "‰", '/' to "\\|", '(' to "[{<", ')' to "]}>", '+' to "±", '=' to "≠≈", '.' to "…",
         )
 
         fun splitChars(s: String) = s.map { it.toString() }

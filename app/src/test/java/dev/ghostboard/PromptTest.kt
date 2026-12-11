@@ -1,6 +1,8 @@
 package dev.ghostboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,5 +65,31 @@ class PromptTest {
         // The grammar is the one tested with tools/prompt-test.
         assertEquals("root ::= \"No mistakes found.\" | line (\"\\n\" line){0,7}\nline ::= [^\\n→:]{1,30} \" → \" [^\\n:→]{1,30} \": \" [^\\n]{1,80}\n",
             Prompt.PROOF_LINES)
+    }
+
+    @Test fun bulletsAndStyle() {
+        assertTrue(Prompt.isList("• milk\n• 6 eggs\n- bread"))
+        assertTrue(Prompt.isList("1. call mom\n2) pay rent"))
+        assertFalse(Prompt.isList("Hi team, the meeting moves to 3pm.\nBring laptops."))
+        assertEquals("root ::= item (\"\\n\" item){1,6}\nitem ::= \"• \" [^\\n•]{2,90}\n", Prompt.BULLET_LINES)
+
+        assertEquals("", Style.describe(emptyList()))
+        assertEquals(" Write the way I text: all lowercase, very short (a few words each), casual, with an emoji, no full stops. Words I often use: bro, yaar.",
+            Style.describe(listOf("haha ya sure bro 😂", "cant today yaar, tmrw?", "omg yesss bro 🔥🔥", "ok yaar")))
+        assertEquals(" Write the way I text: short.",
+            Style.describe(listOf("Thanks for the update, I will review it tomorrow.", "Sounds good. Let me know when you are free.")))
+    }
+
+    @Test fun ourCode() {
+        val c = Code.encode("Meet me at 7, cafe ☕ ok?", "our secret")
+        assertNotEquals("Meet me at 7, cafe ☕ ok?", c)
+        assertEquals("Meet me at 7, cafe ☕ ok?", Code.decode(c, "our secret"))
+        assertNotEquals("Meet me at 7, cafe ☕ ok?", Code.decode(c, "wrong key"))
+        // Shape stays: case, spaces, punctuation, emoji and other scripts.
+        assertTrue(Regex("^[A-Z][a-z]{3} [a-z]{2} [a-z]{2} \\d, [a-z]{4} ☕ [a-z]{2}\\?$").matches(c))
+        assertEquals("नमस्ते", Code.encode("नमस्ते", "k"))
+        assertEquals("Tkcb df iy 7", Code.encode("Meet me at 7", "our secret"))  // the README's example
+        val long = "a".repeat(100)
+        assertEquals(long, Code.decode(Code.encode(long, "k"), "k"))
     }
 }

@@ -125,6 +125,7 @@ class SetupActivity : Activity() {
             choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
             slider()
             toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
+            toggle("Swipe up for numbers and symbols", "Swipe up on a letter for the small character on it", { prefs.swipeUp }) { prefs.swipeUp = it }
             toggle("Split keys", "In landscape and on tablets, a gap for two thumbs", { prefs.splitKeys }) { prefs.splitKeys = it }
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
@@ -445,6 +446,11 @@ class SetupActivity : Activity() {
         if (f.length() == 0L) return
         c.toggle("Fix as you type", "After each sentence, the AI's corrected version waits in the strip. Uses more battery",
             { prefs.fixAsType }) { prefs.fixAsType = it }
+        val style = Style.load(this)
+        c.item({ editLines("Reply in my style", "A few messages the way you usually text, one per line. Kept encrypted.", style) { Style.save(this, it) } }) {
+            addView(label(if (style.isEmpty()) "+  Teach replies your style" else "My style: ${style.size} example${if (style.size == 1) "" else "s"} (tap to edit)",
+                16f, if (style.isEmpty()) ACCENT else INK))
+        }
         c.item({ Llm.free(); f.delete(); build() }) { addView(label("Remove model", 16f, DIM)) }
     }
 

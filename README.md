@@ -39,7 +39,7 @@ Ghostboard doesn't.
 - **🖋 Hidden ink.** **Hidden ink** (tools → Privacy) hides a secret inside an ordinary message as invisible characters: the chat shows `See you at 5`, while a friend with Ghostboard copies it and taps Open to read what's hidden. Add a passphrase and the hidden part is sealed too; without one, anyone who knows the trick can read it. Some apps strip invisible characters, and then the ink is lost.
 - **🎲 Password generator.** **Password** (tools → Privacy) inserts a strong 20-character password; **Passphrase** gives 5 common words (`ceiling-calls-witch-sobbing-mole`, about 61 bits). Never learned, saved or copied.
 - **📋 Paste preview.** Paste shows what's on the clipboard first, with card numbers, codes and keys masked (`•••• 1111`).
-- **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept. **📌 Pins:** long-press a clip to pin it (an address, a UPI ID); pins stay, encrypted with the Keystore key, until you long-press them again.
+- **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept. **📌 Pins:** long-press a clip to pin it (an address, a UPI ID); pins stay, encrypted with the Keystore key, until you long-press them again. Open them from 📋 in the strip, or tools → Privacy → **Clips**.
 - **📝 Private notes.** An encrypted notepad in the keyboard (tools → Privacy → Notes). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
 - **🔏 Lock with your phone's PIN.** Optionally, the app screen (notes, shortcuts, settings) asks for your PIN, pattern or fingerprint, and hides itself from screenshots and the recent-apps view. No permission is needed for this.
 - **🔐 Encrypted learning.** Learned words, text shortcuts and notes are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
@@ -59,10 +59,12 @@ Ghostboard doesn't.
 
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
   - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message. **Emoji-ify** adds fitting emoji and keeps every word.
+  - **Bullets** turns a long message into a short "• " list, or a list back into a sentence or two.
   - **Proofread** lists each mistake with a reason (`tomorow → tomorrow: spelling`) without changing your text.
   - **The reply button** helps you answer. Copy the messages you got (one or several), tap it, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
   - **Continue writing** carries on from the cursor with a sentence or two; tap it to insert.
   - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard. **Explain** says in plain words what a confusing message means and what the sender wants.
+  - **Reply in my style:** save a few messages the way you text (in AI settings, encrypted). Replies and Continue then match it: the model gets a description of your style (lowercase, short, emoji, words you repeat like "yaar"), never the messages themselves, so it doesn't parrot them.
   - **Ask** takes your own instruction. Tap **☆ Save prompt** under the answer and it becomes a button in the AI tab (long-press to remove).
   - **Live preview:** while the model writes, the strip shows the answer word by word next to a spinner and a **Stop** button, which keeps what's written so far.
   - **Fix as you type** (off by default, in the AI settings): after each sentence, the corrected version waits in the strip; tap it to swap it in.
@@ -83,14 +85,16 @@ Ghostboard doesn't.
   - auto-capitalization at sentence start, and caps lock (tap shift twice)
   - double-tap space for ". "
   - slide on space to move the cursor
-  - long-press keys for numbers, symbols and accents (é, ñ, ß)
-  - an emoji panel with recents, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
+  - long-press keys for numbers, symbols and accents (é, ñ, ß), or **swipe up** on a letter for the number or symbol shown in its corner
+  - a big 3×4 **number pad** in phone and number fields (with + * # for phones, and ?123 for everything else)
+  - an emoji panel that opens on your 🕘 recent emoji, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
+  - two symbol pages (=\\< for ~ | • √ π £ € ₹ ^ ° { } [ ] < > © ™ …), and long-press on symbols for their relatives ($ → ₹ € £ ¥, " → “ ” « »)
   - an optional number row, and a preview bubble over the key you press
 - **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`, `;us`, `;anniv`. **Templates:** put blanks in the text, like `Meet at {time} in {place}?`, and the keyboard asks for each one in the strip before typing it.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
 - **𝓕 Fancy text.** Select text, then tools → Edit → **Fancy** to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
 - **🧭 Easy to learn.** The settings screen opens with three basics (the ghost, the pencil, hold space), the strip says what your mode does in words, and the app has its own ghost icon.
-- **✏️ Tools panel.** Tap the pencil at the right of the strip. Four tabs, every button labelled, and the strip says what the open tab works on: **AI** (Fix, Proofread, Formal, Friendly, Shorter, Emoji-ify, Ask, Replies, Continue, Summary, Explain), **Privacy** (Seal, Open seal, Redact, Hidden ink, Paste once, Notes, Password, Passphrase), **Edit** (select all, copy, cut, paste, cursor keys with a Select mode, Home/End, undo, redo, **Aa case**, Fancy, Styles) and **❤️** (see below). The panel is exactly as tall as the letter keys, so opening it never moves anything. Until you first open it, the strip shows a tappable "AI & privacy tools →".
+- **✏️ Tools panel.** Tap the pencil at the right of the strip. Four tabs, every button labelled, and the strip says what the open tab works on: **AI** (Fix, Proofread, Formal, Friendly, Shorter, Emoji-ify, Bullets, Ask, Replies, Continue, Summary, Explain), **Privacy** (Seal, Open seal, Redact, Hidden ink, Paste once, Notes, Password, Passphrase, Clips), **Edit** (select all, copy, cut, paste, cursor keys with a Select mode, Home/End, undo, redo, **Aa case**, Fancy, Styles) and **❤️** (see below). The panel is exactly as tall as the letter keys, so opening it never moves anything. Until you first open it, the strip shows a tappable "AI & privacy tools →".
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`. Dates: `=today+30d` → `Sun, 10 Jan 2027`, `=dec25` → `in 14 days (Fri)`. And for deciding things: `=d6`, `=2d20`, `=coin`, or `=pizza,dosa,biryani` to pick one.
 - **🔥 Key heatmap.** The app screen shows which letters you press most and how often each one gets deleted right after you type it, from per-letter counts only.
 - **(◕‿◕) Kaomoji.** The ツ tab in the emoji panel has about 50 text faces.
@@ -109,7 +113,9 @@ Ghostboard doesn't.
   - **Our key:** agree on a passphrase in person and save it once. **Seal** then locks a message with it in one tap, and **Open** tries it first, so neither of you types the passphrase in the chat. Stored encrypted, and wiped by hold-space.
   - **Together counter:** set the day you got together and `;us` types "1 year, 2 months, 5 days together ❤️"; `;anniv` counts down to the next anniversary (29 February falls on the 28th).
   - **Love notes:** one-tap quick replies you can edit ("Thinking of you ❤️", "Home soon 🏠" …).
+  - **Our code:** **Code** rewrites your message in a secret letter code keyed by our key ("Meet me at 7" → "Tkcb df iy 7" with the key "our secret"), and **Decode** reads one you copied. It keeps spaces, punctuation and emoji so it still looks like a message. It's a fun secret language, not encryption: the same message always gives the same code. Use Seal for real secrets.
   - **Nicknames:** words autocorrect leaves alone, so "babu" stays "babu".
+- **⚡ Fast typing.** A key press only puts the letter on screen; suggestions and autocorrect are worked out on a background thread, 30 ms after you pause, newest only. Autocorrect checks two-typo matches with a bounded edit-distance scan (about 1 ms) instead of generating every two-letter edit (up to 300,000 strings a key). Keys type when you lift your finger even if it drifted, and a second finger landing before the first lifts is never mistaken for a swipe.
 - **No libraries but one.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home. The one exception is llama.cpp for the AI, built from source without its networking code.
 
 ## Install
