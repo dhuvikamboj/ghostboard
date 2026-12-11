@@ -92,8 +92,8 @@ class SetupActivity : Activity() {
         sv.post { sv.scrollTo(0, y) }  // rebuilding after an edit shouldn't jump to the top
         body.removeAllViews()
         hero()
+        section("The basics").apply { tips(BASICS) }
         report()
-        heatmap()
 
         section("Privacy").apply {
             toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
@@ -147,16 +147,19 @@ class SetupActivity : Activity() {
         notes()
         apps()
 
-        section("Tricks").apply {
-            for ((icon, t) in TIPS) item {
-                addView(label(icon, 20f, ACCENT).apply { gravity = Gravity.CENTER; Icons.show(this, icon, 22, Icons.TIPS) }, LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
-                addView(label(t, 15f, INK), LinearLayout.LayoutParams(0, -2, 1f))
-            }
-        }
+        section("Tricks").apply { tips(TIPS) }
+        heatmap()
 
         body.addView(label("No internet permission. Nothing you type leaves this phone.", 13f, DIM).apply {
             gravity = Gravity.CENTER; setPadding(dp(24), dp(28), dp(24), 0)
         })
+    }
+
+    private fun LinearLayout.tips(list: List<Pair<String, String>>) {
+        for ((icon, t) in list) item {
+            addView(label(icon, 20f, ACCENT).apply { gravity = Gravity.CENTER; Icons.show(this, icon, 22, Icons.TIPS) }, LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
+            addView(label(t, 15f, INK), LinearLayout.LayoutParams(0, -2, 1f))
+        }
     }
 
     // ---- top: status + try it ----
@@ -572,21 +575,27 @@ class SetupActivity : Activity() {
 
         val MODE_NAMES = mapOf(Prefs.GHOST to "Ghost", Prefs.LIVE to "Live", Prefs.INCOGNITO to "Incognito")
 
+        /** The three things to know, shown at the top. */
+        val BASICS = listOf(
+            "👻" to "Tap the ghost at the left of the keyboard's top strip to choose how apps see your typing: Ghost, Live or Incognito. Ghostboard remembers it for each app.",
+            "✎" to "Tap the pencil at the right for tools in three tabs: AI (fix, rewrite, ask), Privacy (seal, redact, passwords) and Edit.",
+            "🔥" to "Hold space to wipe everything learned, notes, pins and the encryption key. It asks before wiping.",
+        )
+
         val TIPS = listOf(
+            "👻" to "Triple-tap the ghost to hide the keyboard and wipe the clipboard at once.",
             "〰" to "Swipe across letters to type a word. Backspace removes the whole word.",
             "↩" to "Backspace right after an autocorrect undoes it.",
             "␣" to "Double-tap space for a period. Slide on space to move the cursor.",
             "é" to "Long-press a letter for numbers, symbols and accents.",
             "⇪" to "Tap shift twice for caps lock.",
-            "✎" to "Tap the pencil in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
-            "🔒" to "Pencil → lock encrypts your message with a passphrase, and can make it expire. Copy a sealed one and tap Open to read it.",
-            "🖋" to "Pencil → quill hides a secret inside an ordinary message as invisible characters.",
+            "🔒" to "Pencil → Privacy → Seal encrypts your message with a passphrase, and can make it expire. Copy a sealed one and tap Open to read it.",
+            "🖋" to "Pencil → Privacy → Hidden ink hides a secret inside an ordinary message as invisible characters.",
             "📌" to "Open the clipboard chip and long-press a clip to pin it for good.",
             "=" to "Type =12*4 or 5km to get the answer as a suggestion. Dates too: =today+30d, =dec25.",
             "🎲" to "Type =d6, =2d20, =coin or =pizza,dosa,biryani to roll, flip or pick one.",
-            "𝓕" to "Select text, then pencil → text style for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
+            "𝓕" to "Select text, then pencil → Edit → Fancy for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
             "📅" to "Type ;date, ;time or ;now and press space.",
-            "🔥" to "Long-press space to wipe everything learned, encryption key included.",
         )
     }
 }

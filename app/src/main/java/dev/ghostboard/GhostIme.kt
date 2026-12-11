@@ -356,7 +356,7 @@ class GhostIme : InputMethodService() {
     private fun type(ch: String) {
         if (hold != null) return
         if (countKeys && ch.length == 1 && ch[0].lowercaseChar() in 'a'..'z') ch[0].lowercaseChar().let { keyHits[it] = (keyHits[it] ?: 0) + 1 }
-        flash = null; undo = null; accents = emptyList(); clipsOpen = false; pasteAsk = null; endSwipe()
+        flash = null; stripActs = null; undo = null; accents = emptyList(); clipsOpen = false; pasteAsk = null; endSwipe()
         if (smartPair(ch)) return
         word.append(if (shift || capsLock) shifted(ch) else ch)
         if (ghost && ask == null) hiddenKeys++
@@ -637,33 +637,56 @@ class GhostIme : InputMethodService() {
         insert("$n ")
     }
 
-    private fun toggleGhost() {
-        flushNow()
-        undo = null; endSwipe()
-        ghost = !ghost
-        flash = if (ghost) "Ghost on: words leave whole, timing scrambled." else "Live: letters appear as you type."
+    /** What each mode means, in words: shown when you open the mode menu or pick a mode. */
+    private fun modeSays() = when {
+        incognito -> "Incognito: learns nothing"
+        ghost -> "Ghost: typing hidden"
+        else -> "Live: normal typing"
+    }
+
+    /** Short status for the idle strip. */
+    private fun modeShort() = when {
+        incognito -> if (privateTab) "private tab: learning nothing" else "learning nothing"
+        ghost -> "typing hidden"
+        else -> "normal typing"
+    }
+
+    /** Tap (or long-press) the ghost: pick a mode for this app, in words, or hide the keyboard. */
+    private fun showModes() {
+        flushNow(); undo = null; endSwipe()
+        val now = if (incognito) Prefs.INCOGNITO else if (ghost) Prefs.GHOST else Prefs.LIVE
+        fun opt(name: String, mode: String) = (if (mode == now) "✓ $name" else name) to { setMode(mode) }
+        flash = ""  // the buttons need the whole strip; picking one explains it
+        stripActs = listOf(
+            opt("Ghost", Prefs.GHOST), opt("Live", Prefs.LIVE), opt("Incognito", Prefs.INCOGNITO),
+            "Hide" to { vanish() },  // hides the keyboard and wipes the clipboard, like a triple tap
+        )
         drawStrip()
     }
 
-    /** Long-press the ghost: cycle this app's remembered mode. */
-    private fun cycleAppMode() {
-        val pkg = currentInputEditorInfo?.packageName ?: return
-        val order = listOf(null, Prefs.GHOST, Prefs.LIVE, Prefs.INCOGNITO)
-        val next = order[(order.indexOf(prefs.appModes()[pkg]) + 1) % order.size]
-        prefs.setAppMode(pkg, next)
-        flushNow()
-        val mode = prefs.modeFor(pkg)
+    /** Sets and remembers [mode] for the app you're typing in (or just for now, if Android doesn't say which app). */
+    private fun setMode(mode: String) {
+        currentInputEditorInfo?.packageName?.let { prefs.setAppMode(it, mode) }
         ghost = mode != Prefs.LIVE
         incognito = mode == Prefs.INCOGNITO
         noLearn = sensitive || incognito
-        flash = "${next?.replaceFirstChar(Char::uppercase) ?: "Default ($mode)"} for this app."
+        stripActs = null
+        flash = modeSays()  // remembered per app, as the settings screen's basics say
         tick(strip)
+        drawStrip()
+    }
+
+    /** Long-press space: wiping can't be undone, so it asks first. */
+    private fun confirmWipe() {
+        keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        flash = "Wipe all data?"  // the strip is short; the settings screen explains what goes
+        stripActs = listOf("Yes, wipe" to { stripActs = null; panic() })
         drawStrip()
     }
 
     /**
      * Triple-tap the ghost: the keyboard disappears, the clipboard and its history are wiped, and unsent words are
-     * dropped. Learned words stay (long-press space wipes those). The first two taps toggle ghost mode twice: no change.
+     * dropped. Learned words stay (long-press space wipes those). The first two taps just open the mode menu.
      */
     private fun vanish() {
         h.removeCallbacks(flush)
@@ -1328,9 +1351,9 @@ class GhostIme : InputMethodService() {
     }
 
     /** Space: tap for space, double-tap for ". ", slide to move the cursor, long-press to wipe. */
-    private fun spaceKey(kh: Int) = key("space", 4f, h = kh, desc = "Space. Slide to move the cursor, long-press to wipe") {}.apply {
+    private fun spaceKey(kh: Int) = key("space", 4f, h = kh, desc = "Space. Slide to move the cursor, long-press to wipe everything") {}.apply {
         var x0 = 0f; var moved = 0; var sliding = false; var longFired = false
-        val lp = Runnable { longFired = true; panic() }
+        val lp = Runnable { longFired = true; confirmWipe() }
         setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1440,22 +1463,21 @@ class GhostIme : InputMethodService() {
         }
         strip.addView(label(if (incognito) "🕶" else if (ghost) "👻" else "◯", c.accent, 0f).apply {
             textSize = 20f
-            contentDescription = (if (ghost) "Ghost mode on." else "Live mode.") + " Tap to switch, long-press to set for this app"
+            contentDescription = modeSays() + ". Tap to change"
             setOnClickListener {
                 val now = SystemClock.uptimeMillis()
                 ghostTaps = ghostTaps.filter { now - it < 700 } + now
-                if (ghostTaps.size >= 3) { ghostTaps = emptyList(); vanish() } else toggleGhost()
+                if (ghostTaps.size >= 3) { ghostTaps = emptyList(); vanish() } else showModes()
             }
-            setOnLongClickListener { cycleAppMode(); true }
+            setOnLongClickListener { showModes(); true }
         })
         val msg = flash
         val text = when {
             word.isNotEmpty() -> if (blur && ghost) "•".repeat(word.length) else word.toString()
             msg != null -> msg
-            incognito -> if (privateTab) "private tab: remembering nothing" else "incognito"
             tools -> toolHint()
             !prefs.seenTools -> TOOLS_HINT
-            else -> if (ghost) "ghost mode" else "live mode"
+            else -> modeShort()
         }
         strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
             if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72) }

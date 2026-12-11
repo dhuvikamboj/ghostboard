@@ -16,7 +16,7 @@ Ghostboard doesn't.
 
 ### Privacy
 
-- **👻 Ghost mode.** The word you're typing stays inside the keyboard, shown in the top strip. When you press space or enter, the whole word is committed at once, after a random 40–220 ms delay and batched with any other finished words. The app gets no per-key events, so there's no rhythm to fingerprint. Tap the ghost to switch to live mode, where letters appear as you type.
+- **👻 Ghost mode.** The word you're typing stays inside the keyboard, shown in the top strip. When you press space or enter, the whole word is committed at once, after a random 40–220 ms delay and batched with any other finished words. The app gets no per-key events, so there's no rhythm to fingerprint. Tap the ghost for a menu of modes (the current one is ticked): **Ghost**, **Live**, where letters appear as you type, or **Incognito**.
 - **🎭 Writing-style scrubber** (optional). Stylometry recognizes people by *how they write*. The scrubber evens out the habits that give you away: contractions (`don't` → `do not`), British spellings (`colour` → `color`), `!!!` and `?!?`, stretched words (`soooo` → `so`), `…` vs `...`, and emoji skin tones.
 - **🛑 Leak guard.** Before a word lands in a normal text field, Ghostboard checks it. A red bar with **Erase** and **Send** buttons appears for:
   - **card numbers** (Luhn-checked)
@@ -29,7 +29,7 @@ Ghostboard doesn't.
 
   Erase removes the whole secret, including any part already in the field. The guard is off in password, number and phone fields, where secrets belong.
 - **🛡 Screen-capture shield.** The keyboard window is marked secure, so screen recorders, screenshots and remote-support tools see a black box instead of your keys.
-- **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Long-press the ghost to set the mode for the app you're in.
+- **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Picking a mode from the ghost menu remembers it for the app you're in.
 - **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
 - **🎣 Phishing link warning.** A link you type or copy gets a warning when its address is a look-alike (`paypa1.com`, `g00gle.com`), puts a brand on someone else's domain (`paypal.com-secure.io`), hides letters from another alphabet (Cyrillic `аpple.com`, punycode `xn--…`), or is a bare IP address. It checks about 25 commonly faked brands, so it's a seatbelt, not a guarantee.
 - **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
@@ -45,8 +45,8 @@ Ghostboard doesn't.
 - **█ Redact.** Select text (or nothing, for the whole message) and tap **Redact** (tools → Privacy) to black out phone numbers, emails, links, @handles, long numbers, PAN numbers, street addresses and names, keeping the length: `Call ███ █████ █████`. Names are found by capital letters, so a name at the start of a sentence is missed and other capitalised words may be blacked out.
 - **🔥 Burn after paste.** Select text and tap the flame button to copy it for one paste: after you paste it with the keyboard's Paste, or after 60 seconds, the clipboard is wiped. It's marked sensitive, so Android hides it from its own clipboard preview, and it's never kept in history. (Pasting from the app's own menu instead can't be detected, so then it's the 60-second wipe.)
 - **🕵️ Private tabs detected.** When a browser's incognito tab (or any app) asks keyboards not to learn, Ghostboard switches to incognito and ghost mode by itself and says so in the strip.
-- **👆 Panic gesture.** Triple-tap the ghost to make everything vanish at once: the word you're typing, the clipboard and its history, and any AI answer, then the keyboard hides itself.
-- **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
+- **👆 Panic gesture.** Triple-tap the ghost (or ghost menu → **Hide**) to make everything vanish at once: the word you're typing, the clipboard and its history, and any AI answer, then the keyboard hides itself.
+- **🔥 Panic wipe.** Long-press space, then **Yes, wipe**, to erase everything learned, notes, pins, the clipboard and its history. It asks first, so a long press by accident wipes nothing. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
 - **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. Only totals are kept, never what you typed, and they never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
   ```bash
@@ -84,6 +84,7 @@ Ghostboard doesn't.
 - **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
 - **𝓕 Fancy text.** Select text, then tools → Edit → **Fancy** to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
+- **🧭 Easy to learn.** The settings screen opens with three basics (the ghost, the pencil, hold space), the strip says what your mode does in words, and the app has its own ghost icon.
 - **✏️ Tools panel.** Tap the pencil at the right of the strip. Three tabs, every button labelled, and the strip says what the open tab works on: **AI** (Fix, Formal, Friendly, Shorter, Ask, Replies, Continue, Summary), **Privacy** (Seal, Open seal, Redact, Hidden ink, Paste once, Notes, Password, Passphrase) and **Edit** (select all, copy, cut, paste, cursor keys with a Select mode, Home/End, undo, redo, **Aa case**, Fancy, Styles). The panel is exactly as tall as the letter keys, so opening it never moves anything. Until you first open it, the strip shows a tappable "AI & privacy tools →".
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`. Dates: `=today+30d` → `Sun, 10 Jan 2027`, `=dec25` → `in 14 days (Fri)`. And for deciding things: `=d6`, `=2d20`, `=coin`, or `=pizza,dosa,biryani` to pick one.
 - **🔥 Key heatmap.** The app screen shows which letters you press most and how often each one gets deleted right after you type it, from per-letter counts only.
