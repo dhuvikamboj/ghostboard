@@ -1,5 +1,6 @@
 package dev.ghostboard
 
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -12,6 +13,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +35,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -78,13 +82,56 @@ class GhostIme : InputMethodService() {
     private var selecting = false               // toolbar arrows extend the selection
     private var blur = false                    // strip shows dots, not the word (shoulder-surfers)
     private var shortcuts: Map<String, String> = emptyMap()
-    private var ask: Pair<String, (String) -> Unit>? = null  // typing a passphrase: kept in the keyboard, never sent
+    /** Typing into the keyboard itself (a passphrase, a note): never sent to the app. */
+    private class Ask(val prompt: String, val hidden: Boolean, val then: (String) -> Unit)
+    private var ask: Ask? = null
+    private var notesOpen = false
+    private var lang = "en"
+    private val lexes = HashMap<String, Lexicon>()   // loaded languages; lex is the one in use
     private var reading: String? = null         // an opened secret message, shown in place of the keys
     private var pasteAsk: String? = null        // clipboard preview (secrets masked) waiting for Paste
     private var strokes = 0; private var dels = 0; private var activeMs = 0L; private var lastKeyAt = 0L
 
-    private val store by lazy { File(noBackupFilesDir, "words.txt") }
-    private val pairStore by lazy { File(noBackupFilesDir, "pairs.txt") }
+    // English keeps the original file names, so words learned before languages existed still load.
+    private fun store(id: String) = File(noBackupFilesDir, if (id == "en") "words.txt" else "words_$id.txt")
+    private fun pairStore(id: String) = File(noBackupFilesDir, if (id == "en") "pairs.txt" else "pairs_$id.txt")
+    private val indic get() = Langs.get(lang).indic
+
+    /** Loads a language's word list plus what you taught it, off the main thread. */
+    private fun loadLex(id: String) {
+        lexes[id]?.let { if (id == lang) lex = it; return }
+        Thread {
+            fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
+            val def = Langs.get(id)
+            val base = HashMap<String, Long>()
+            for (f in def.words) Lexicon.parse(asset(f)).forEach { (k, v) -> base.merge(k, v, ::maxOf) }
+            val l = Lexicon(base, def.pairs?.let { Lexicon.parsePairs(asset(it)) } ?: emptyMap())
+            runCatching { l.restore(Vault.read(store(id)), Vault.read(pairStore(id))) }
+            prefs.forgetDays.takeIf { it > 0 }?.let(l::forget)
+            h.post {
+                l.rows = letterRows(id); lexes[id] = l
+                if (id == lang) { lex = l; drawStrip() }
+            }
+        }.start()
+    }
+
+    private fun letterRows(id: String) = (Langs.get(id).rows ?: LAYOUTS[prefs.layout] ?: LAYOUTS.getValue("qwerty"))
+        .map { r -> r.filter { it != '⇧' && it != '⌫' && it != '\'' } }
+
+    /** 🌐: next enabled language. */
+    private fun switchLang() {
+        if (word.isNotEmpty()) finish("")
+        flushNow(); save()
+        val on = Langs.ALL.map { it.id }.filter { it in prefs.langs }
+        lang = on[(on.indexOf(lang) + 1) % on.size]
+        prefs.lang = lang
+        lex = null; prev = null; undo = null; endSwipe(); shift = false; capsLock = false
+        loadLex(lang)
+        flash = Langs.get(lang).name
+        render(); autoShift()
+    }
+
+    private fun shifted(s: String) = Langs.SHIFTED[s] ?: s.uppercase()
 
     private lateinit var root: LinearLayout
     private lateinit var strip: LinearLayout
@@ -159,13 +206,8 @@ class GhostIme : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        Thread {
-            fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
-            val l = Lexicon(Lexicon.parse(asset("words_en.txt")), Lexicon.parsePairs(asset("pairs_en.txt")))
-            runCatching { l.restore(Vault.read(store), Vault.read(pairStore)) }
-            prefs.forgetDays.takeIf { it > 0 }?.let(l::forget)
-            h.post { l.rows = rows().map { r -> r.filter(Char::isLetter) }; lex = l; drawStrip() }
-        }.start()
+        lang = prefs.lang
+        loadLex(lang)
         clip.addPrimaryClipChangedListener(clipListener)
     }
 
@@ -223,12 +265,14 @@ class GhostIme : InputMethodService() {
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
-        ask = null; reading = null; pasteAsk = null
+        ask = null; reading = null; pasteAsk = null; notesOpen = false
         blur = prefs.blur
         shortcuts = runCatching { Shortcuts.load(this) }.getOrDefault(emptyMap())
         prefs.forgetDays.takeIf { it > 0 }?.let { lex?.forget(it) }
         prev = null; undo = null; skip = null; endSwipe()
-        lex?.rows = rows().map { r -> r.filter(Char::isLetter) }
+        if (prefs.lang != lang) { save(); lang = prefs.lang; lex = null }
+        loadLex(lang)
+        lex?.rows = letterRows(lang)
         applyTheme()
         autoShift()
     }
@@ -250,11 +294,42 @@ class GhostIme : InputMethodService() {
     private fun type(ch: String) {
         if (hold != null) return
         flash = null; undo = null; accents = emptyList(); clipsOpen = false; pasteAsk = null; endSwipe()
-        word.append(if (shift || capsLock) ch.uppercase() else ch)
+        if (smartPair(ch)) return
+        word.append(if (shift || capsLock) shifted(ch) else ch)
         if (ghost && ask == null) hiddenKeys++
         stroke()
         if (shift && !capsLock) { shift = false; relabel() }
         update()
+    }
+
+    /**
+     * Smart punctuation: ( [ { and " at the start of a word insert their pair with the cursor between;
+     * typing the closer when it's already next to the cursor steps over it. True if the key was handled.
+     */
+    private fun smartPair(ch: String): Boolean {
+        if (!prefs.smartPunct || !auto || ask != null) return false
+        val ic = currentInputConnection ?: return false
+        val closer = if (ch == "\"") "”" else ch
+        if (closer in Punct.CLOSE && ic.getTextAfterCursor(1, 0)?.toString() == closer) {
+            if (word.isNotEmpty()) finish("")
+            if (hold != null) return true
+            flushNow(); sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+            return true
+        }
+        val close = Punct.OPEN[ch] ?: return false
+        if (word.isNotEmpty()) return false
+        flushNow(); undo = null; endSwipe()
+        ic.commitText((if (ch == "\"") "“" else ch) + close, 1)
+        sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+        return true
+    }
+
+    /** Built-in shortcuts: ;date, ;time and ;now. */
+    private fun builtin(k: String): String? {
+        val now = Date()
+        val d = DateFormat.getDateInstance(DateFormat.LONG).format(now)
+        val t = android.text.format.DateFormat.getTimeFormat(this).format(now)
+        return when (k) { "date" -> d; "time" -> t; "now" -> "$d, $t"; else -> null }
     }
 
     /** Counts a key for typing speed. Gaps over 2.5 s are pauses, not typing. */
@@ -310,9 +385,9 @@ class GhostIme : InputMethodService() {
         accents = emptyList()
         val typed = word.toString()
         // ";addr" -> your saved text. Never corrected, learned or held by the guard: it's yours.
-        val snip = if (typed.length > 1 && typed[0] == ';') shortcuts[typed.substring(1).lowercase()] else null
+        val snip = if (typed.length > 1 && typed[0] == ';') typed.substring(1).lowercase().let { shortcuts[it] ?: builtin(it) } else null
         if (snip != null) { skip = null; commitWord(typed, "", snip, sep, false); then(); return }
-        val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
+        val core = typed.trimEnd { !it.wordChar() }
         val tail = typed.substring(core.length)
         val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
         var w = (fix ?: core) + tail
@@ -321,6 +396,7 @@ class GhostIme : InputMethodService() {
             val s = Scrub.word(w) { l?.known(it) ?: true }
             if (s != w) { w = s; prefs.count("scrubbed") }
         }
+        if (prefs.smartPunct && auto) w = Punct.fix(w)
         if (prefs.cleanLinks && !sensitive && ("://" in w || "www." in w)) {
             val cl = Clean.links(w)
             if (cl != w) { w = cl; prefs.count("links") }
@@ -343,8 +419,8 @@ class GhostIme : InputMethodService() {
     private fun commitWord(typed: String, final: String, w: String, sep: String, corrected: Boolean) {
         if (final.isNotEmpty()) {
             if (!noLearn) lex?.learn(prev, final)
-            val last = w.trimEnd { !it.isLetterOrDigit() && it != '\'' }.substringAfterLast(' ')
-            prev = if (w.drop(w.trimEnd { !it.isLetterOrDigit() && it != '\'' }.length).any { it in ".!?" }) null else last.lowercase()
+            val last = w.trimEnd { !it.wordChar() }.substringAfterLast(' ')
+            prev = if (w.drop(w.trimEnd { !it.wordChar() }.length).any { it in ".!?।…" }) null else last.lowercase()
         }
         if (corrected) prefs.count("corrected")
         send(w + sep)
@@ -377,6 +453,7 @@ class GhostIme : InputMethodService() {
 
     /** Turn shift on at the start of a sentence, if the field asks for it. */
     private fun autoShift() {
+        if (indic) { if (shift) { shift = false; relabel() }; return }  // Indic scripts have no capitals: shift is a second set of letters
         if (capsLock || symbols || emoji || tools || !::keys.isInitialized) return
         val f = currentInputEditorInfo?.inputType ?: return
         val t = textBefore()
@@ -445,7 +522,7 @@ class GhostIme : InputMethodService() {
 
     private fun enter() {
         val a = ask
-        if (a != null) { ask = null; val p = word.toString(); word.clear(); drawStrip(); a.second(p); return }
+        if (a != null) { ask = null; val p = word.toString(); word.clear(); drawStrip(); a.then(p); return }
         enterWord()
     }
 
@@ -510,7 +587,10 @@ class GhostIme : InputMethodService() {
     }
 
     private fun panic() {
-        lex?.wipe(); store.delete(); pairStore.delete(); Vault.shred()
+        lexes.values.forEach(Lexicon::wipe)
+        noBackupFilesDir.listFiles()?.filter { it.name.startsWith("words") || it.name.startsWith("pairs") }?.forEach { it.delete() }
+        Notes.save(this, emptyList())
+        Vault.shred()
         clearing = clip.hasPrimaryClip()
         if (clearing) clip.clearPrimaryClip()
         clips.clear(); prefs.recentEmoji = emptyList()
@@ -518,7 +598,7 @@ class GhostIme : InputMethodService() {
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
-        flash = "Wiped. Learned words, shortcuts, key, clipboard and history are gone."
+        flash = "Wiped. Learned words, shortcuts, notes, key, clipboard and history are gone."
         keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         drawStrip()
     }
@@ -534,31 +614,35 @@ class GhostIme : InputMethodService() {
             (sum ?: Calc.convert(w))?.let { return listOf(it to false) }
         }
         val l = lex ?: return emptyList()
-        if (word.startsWith(";") && !sensitive) return shortcuts.keys.filter { it.startsWith(word.substring(1).lowercase()) }
+        if (word.startsWith(";") && !sensitive) return (shortcuts.keys + listOf("date", "time", "now")).distinct()
+            .filter { it.startsWith(word.substring(1).lowercase()) }
             .sorted().take(3).map { ";$it" to false }
         if (!auto) return emptyList()
         if (word.isEmpty() && swipeAlts.isNotEmpty()) return swipeAlts.map { it to false }
         if (word.isEmpty()) return l.predict(prev).map { it to false }
         val typed = word.toString()
-        val core = typed.trimEnd { !it.isLetterOrDigit() && it != '\'' }
+        val core = typed.trimEnd { !it.wordChar() }
         if (core != typed) return emptyList()
         val fix = if (typed != skip) l.correct(core, prev)?.takeIf { it != core } else null
         val comp = l.complete(core, prev).filter { it != fix }
         return (listOfNotNull(fix?.let { it to true }) + comp.map { it to false }).take(3)
     }
 
-    private fun save() = runCatching {
-        val l = lex ?: return@runCatching
-        if (l.user.isEmpty()) { store.delete(); pairStore.delete() }
-        else { Vault.write(store, l.dumpUser()); Vault.write(pairStore, l.dumpPairs()) }
+    private fun save() = lexes.forEach { (id, l) ->
+        runCatching {
+            if (l.user.isEmpty()) { store(id).delete(); pairStore(id).delete() }
+            else { Vault.write(store(id), l.dumpUser()); Vault.write(pairStore(id), l.dumpPairs()) }
+        }
     }
 
     // ---- views ----
 
-    private fun rows() = LAYOUTS[prefs.layout] ?: LAYOUTS.getValue("qwerty")
+    private fun rows() = Langs.get(lang).rows ?: LAYOUTS[prefs.layout] ?: LAYOUTS.getValue("qwerty")
 
     private fun applyTheme() {
-        c = when (prefs.theme) { "oled" -> OLED; else -> if (prefs.dark()) DARK else LIGHT }
+        val base = when (prefs.theme) { "oled" -> OLED; else -> if (prefs.dark()) DARK else LIGHT }
+        val a = Prefs.ACCENTS[prefs.accent] ?: Prefs.ACCENTS.getValue("blue")
+        c = base.copy(accent = if (base === LIGHT) a.second else a.first)
         if (::root.isInitialized) root.setBackgroundColor(c.bg)
         render()
     }
@@ -569,6 +653,7 @@ class GhostIme : InputMethodService() {
         layoutHand()
         if (emoji) { renderEmoji(); drawStrip(); return }
         if (reading != null) { renderReader(); drawStrip(); return }
+        if (notesOpen) { renderNotes(); drawStrip(); return }
         if (tools) { renderTools(); drawStrip(); return }
         val kh = prefs.keyHeight
         if (prefs.numberRow && !symbols) keys.addView(row().apply {
@@ -577,15 +662,16 @@ class GhostIme : InputMethodService() {
         for ((i, line) in (if (symbols) SYMS else rows()).withIndex()) {
             val r = row()
             if (i == 1 && !symbols && line.length == 9) r.setPadding(dp(18), 0, dp(18), 0)
+            if (indic && !symbols && i < 2) r.setPadding(0, 0, 0, 0)
             for (ch in line) {
                 val s = ch.toString()
                 r.addView(when (s) {
                     "⇧" -> key(if (capsLock) "⇪" else if (shift) "⬆" else "⇧", 1.5f, special = true,
                         desc = if (capsLock) "Caps lock on" else "Shift") { shiftTap() }.apply { tag = SHIFT }
                     "⌫" -> key("⌫", 1.5f, special = true, desc = "Delete", repeat = true) {}
-                    else -> key(if (shift || capsLock) s.uppercase() else s, h = kh,
+                    else -> key(if (shift || capsLock) shifted(s) else s, h = kh,
                         longPress = ALTS[ch]?.let { { longPress(it) } }) { type(s) }
-                        .apply { if (!symbols && ch.isLetter()) tag = s }
+                        .apply { if (!symbols && ch.wordChar() && ch != '\'') tag = s }
                 })
             }
             keys.addView(r)
@@ -620,9 +706,10 @@ class GhostIme : InputMethodService() {
 
     /** Editing toolbar: clipboard actions, cursor keys (that select while Select is on), undo and redo. */
     /** Asks for a passphrase in the strip. Keys type into the keyboard only; ⏎ or OK hands it to [then]. */
-    private fun askFor(prompt: String, then: (String) -> Unit) {
+    private fun askFor(prompt: String, hidden: Boolean = true, then: (String) -> Unit) {
         word.clear(); tools = false; emoji = false; symbols = false; shift = false; capsLock = false; pasteAsk = null
-        ask = prompt to then
+        notesOpen = false; reading = null
+        ask = Ask(prompt, hidden, then)
         render()
     }
 
@@ -681,18 +768,60 @@ class GhostIme : InputMethodService() {
         })
     }
 
+    private fun openNotes() {
+        if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return say("Unlock your phone to see notes.")
+        tools = false; notesOpen = true; render()
+    }
+
+    /** Private notes: tap one to insert it. Writing one happens in the keyboard, so no app sees the draft. */
+    private fun renderNotes() {
+        val kh = prefs.keyHeight
+        val notes = Notes.load(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (notes.isEmpty()) list.addView(TextView(this).apply {
+            text = "No notes yet. Tap + New note. Notes are encrypted and reach an app only when you tap one."
+            setTextColor(c.dim); textSize = 15f; setPadding(dp(16), dp(16), dp(16), dp(16))
+        })
+        notes.forEachIndexed { i, n ->
+            list.addView(row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(context).apply {
+                    text = n; setTextColor(c.ink); textSize = 15f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(14), dp(10), dp(14), dp(10)); background = pill(c.key)
+                    setOnClickListener { tick(it); flushNow(); currentInputConnection?.commitText(n, 1); notesOpen = false; render() }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                addView(TextView(context).apply {
+                    text = "✕"; setTextColor(c.dim); textSize = 18f; setPadding(dp(14), dp(10), dp(10), dp(10))
+                    contentDescription = "Delete note"
+                    setOnClickListener { Notes.save(this@GhostIme, notes.filterIndexed { j, _ -> j != i }); render() }
+                })
+            })
+        }
+        keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
+        keys.addView(row().apply {
+            addView(key("ABC", 1.5f, special = true, h = kh) { notesOpen = false; symbols = false; render(); autoShift() })
+            addView(key("+ New note", 3f, special = true, h = kh) {
+                askFor("Write a note, then ⏎", hidden = false) { t ->
+                    if (t.isNotBlank()) { Notes.save(this@GhostIme, Notes.load(this@GhostIme) + t.trim()); flash = "Saved to notes." }
+                    notesOpen = true; render()
+                }
+            })
+        })
+    }
+
     private fun insertPassword() {
         // Straight to the app: never in the word buffer, the lexicon, history or the clipboard.
         currentInputConnection?.commitText(Seal.password(), 1)
         say("Inserted a 20-character password. Ghostboard kept no copy.")
     }
 
-    private fun recase() {
+    /** Replaces the selection with [f] of it and keeps it selected, so the button can be tapped again. */
+    private fun restyle(f: (String) -> String) {
         val ic = currentInputConnection ?: return
         val sel = ic.getSelectedText(0)?.toString()
         if (sel.isNullOrEmpty()) return say("Select some text first.")
         val et = fieldText()
-        val next = nextCase(sel)
+        val next = f(sel)
         ic.commitText(next, 1)
         if (et != null) {
             val start = et.startOffset + minOf(et.selectionStart, et.selectionEnd)
@@ -741,10 +870,12 @@ class GhostIme : InputMethodService() {
             addView(key("Redo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON) })
         })
         keys.addView(row().apply {
-            addView(key("Aa", special = true, desc = "Change case of the selection") { act { recase() } })
+            addView(key("Aa", special = true, desc = "Change case of the selection") { act { restyle(::nextCase) } })
+            addView(key("𝓕", special = true, desc = "Fancy text: bold, italic, script and more") { act { restyle(Fancy::next) } })
             addView(key("🎲", special = true, desc = "Insert a strong password") { act { insertPassword() } })
-            addView(key("🔒 Seal", special = true, desc = "Encrypt this message with a passphrase") { act { seal() } })
-            addView(key("🔓 Open", special = true, desc = "Read a sealed message you copied") { act { openSealed() } })
+            addView(key("📝", special = true, desc = "Private notes") { act { openNotes() } })
+            addView(key("🔒", special = true, desc = "Seal: encrypt this message with a passphrase") { act { seal() } })
+            addView(key("🔓", special = true, desc = "Open a sealed message you copied") { act { openSealed() } })
         })
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })
@@ -767,7 +898,7 @@ class GhostIme : InputMethodService() {
                 val v = row.getChildAt(k) as? TextView ?: continue
                 when (val t = v.tag) {
                     SHIFT -> { v.text = if (capsLock) "⇪" else if (shift) "⬆" else "⇧"; v.contentDescription = if (capsLock) "Caps lock on" else "Shift" }
-                    is String -> v.text = if (up) t.uppercase() else t
+                    is String -> v.text = if (up) shifted(t) else t
                 }
             }
         }
@@ -776,9 +907,12 @@ class GhostIme : InputMethodService() {
     private fun bottomRow(kh: Int) = row().apply {
         addView(key(if (symbols) "ABC" else "?123", 1.5f, special = true, h = kh) { symbols = !symbols; render(); autoShift() })
         addView(key("☺", special = true, h = kh, desc = "Emoji") { emoji = true; render() })
+        if (prefs.langs.size > 1) addView(key(Langs.get(lang).key, special = true, h = kh,
+            desc = "Language: ${Langs.get(lang).name}. Tap for the next one") { switchLang() })
         addView(key(",", h = kh) { type(",") })
         addView(spaceKey(kh))
-        addView(key(".", h = kh) { type(".") })
+        if (indic && !symbols) addView(key("।", h = kh, longPress = { longPress(".?!") }) { type("।") })
+        else addView(key(".", h = kh) { type(".") })
         addView(key("⏎", 1.5f, fill = c.accent, h = kh, desc = "Enter") { enter() })
     }
 
@@ -793,7 +927,7 @@ class GhostIme : InputMethodService() {
 
     /** One alternative types straight away; several show in the strip. */
     private fun longPress(alts: String) {
-        val list = splitChars(alts).map { if (shift || capsLock) it.uppercase() else it }
+        val list = splitChars(alts).map { if (shift || capsLock) shifted(it) else it }
         if (list.size == 1) type(list[0]) else { accents = list; drawStrip() }
     }
 
@@ -889,8 +1023,9 @@ class GhostIme : InputMethodService() {
         }
         val a = ask
         if (a != null) {
-            strip.addView(label("🔑", c.accent, 0f).apply { textSize = 20f })
-            strip.addView(label(if (word.isEmpty()) a.first else "•".repeat(word.length), if (word.isEmpty()) c.dim else c.ink, 1f))
+            strip.addView(label(if (a.hidden) "🔑" else "📝", c.accent, 0f).apply { textSize = 20f })
+            strip.addView(label(if (word.isEmpty()) a.prompt else if (a.hidden) "•".repeat(word.length) else word.toString(),
+                if (word.isEmpty()) c.dim else c.ink, 1f))
             strip.addView(chip("Cancel") { ask = null; word.clear(); drawStrip() })
             strip.addView(chip("OK", strong = true) { enter() })
             return
@@ -945,7 +1080,12 @@ class GhostIme : InputMethodService() {
 
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
 
-    private fun tick(v: View) { if (prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    private fun tick(v: View) {
+        if (prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (prefs.sounds) audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, -1f)  // the phone's own click
+    }
 
     private fun key(
         text: String, weight: Float = 1f, special: Boolean = false, fill: Int? = null, desc: String? = null,
@@ -1025,7 +1165,7 @@ class GhostIme : InputMethodService() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pts.clear(); pts += Swipe.P(e.x, e.y); swiping = false
-                    onLetter = hold == null && ask == null && !emoji && !tools && keyAt(e.x, e.y) != null
+                    onLetter = hold == null && ask == null && !indic && !emoji && !tools && keyAt(e.x, e.y) != null
                 }
                 MotionEvent.ACTION_MOVE -> if (onLetter) {
                     pts += Swipe.P(e.x, e.y)

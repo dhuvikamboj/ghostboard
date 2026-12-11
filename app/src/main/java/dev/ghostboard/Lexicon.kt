@@ -10,6 +10,11 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     private val freq = base
     private val sorted = base.keys.sorted()
     private val top = base.entries.sortedByDescending { it.value }.take(20).map { it.key }
+    /** Letters corrections may use: a-z, or the whole Unicode block of an Indic word list (letters and vowel signs). */
+    private val alpha: List<Char> = base.keys.firstNotNullOfOrNull { w -> w.firstOrNull { it.code in 0x0900..0x0DFF } }
+        ?.let { c -> val b = c.code and 0xFF80; (b..b + 0x7F).map(Int::toChar).filter { it.wordChar() && !it.isDigit() } }
+        ?: ('a'..'z').toList()
+    private val latin = alpha.none { it.code in 0x0900..0x0DFF }
 
     /** Letter rows of the active layout, for the adjacent-key typo bonus. */
     var rows: List<String> = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -41,13 +46,13 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         val w = typed.lowercase()
         CONTRACTIONS[w]?.let { return matchCase(typed, it) }
         if (w == "i") return "I"
-        if (w.length < 3 || !w.all { it in 'a'..'z' } || known(w)) return null
+        if (w.length < 3 || !w.all { it in alpha } || known(w)) return null
         if (typed.length > 1 && typed.drop(1).any(Char::isUpperCase) && !typed.all(Char::isUpperCase)) return null
-        val near = edits1(w).filter(::known)
+        val near = edits1(w, alpha).filter(::known)
         // ponytail: edits2 brute force (~200k strings for long words). SymSpell-style delete index if it ever lags.
         val cands = near.ifEmpty {
-            if (w.length < 5) emptyList()
-            else buildSet { for (e in edits1(w)) for (e2 in edits1(e)) if (known(e2)) add(e2) }.toList()
+            if (w.length < 5 || !latin) emptyList()  // ponytail: no edits2 for Indic scripts (~60 letters makes it slow)
+            else buildSet { for (e in edits1(w, alpha)) for (e2 in edits1(e, alpha)) if (known(e2)) add(e2) }.toList()
         }
         val penalty = if (near.isEmpty()) 3.0 else 0.0
         return cands.maxByOrNull { score(it, prev) + keyBonus(w, it) - penalty }?.let { matchCase(typed, it) }
@@ -81,7 +86,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
 
     fun learn(prev: String?, word: String, day: Int = today()) {
         val w = word.lowercase()
-        if (w.length < 2 || !w.all { it.isLetter() || it == '\'' }) return
+        if (w.length < 2 || !w.all { (it.isLetter() || it.wordChar()) && !it.isDigit() }) return
         user.merge(w, 1, Int::plus)
         seen[w] = day
         pairs.getOrPut(prev ?: START) { HashMap() }.merge(w, 1, Int::plus)
@@ -154,13 +159,13 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
             }
         }
 
-        private fun edits1(w: String): Set<String> = buildSet {
+        private fun edits1(w: String, alpha: List<Char>): Set<String> = buildSet {
             for (i in 0..w.length) {
                 val a = w.substring(0, i)
                 val b = w.substring(i)
                 if (b.isNotEmpty()) add(a + b.substring(1))
                 if (b.length > 1) add(a + b[1] + b[0] + b.substring(2))
-                for (c in 'a'..'z') {
+                for (c in alpha) {
                     if (b.isNotEmpty()) add(a + c + b.substring(1))
                     add(a + c + b)
                 }
@@ -176,3 +181,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         }
     }
 }
+
+/** Part of a word: letters, digits, apostrophes, and the vowel signs of Indic scripts (ि, ੀ, ्...). */
+fun Char.wordChar() = isLetterOrDigit() || this == '\'' ||
+    category == CharCategory.NON_SPACING_MARK || category == CharCategory.COMBINING_SPACING_MARK

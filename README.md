@@ -37,7 +37,9 @@ Ghostboard doesn't.
 - **🎲 Password generator.** Inserts a strong 20-character password. Never learned, saved or copied.
 - **📋 Paste preview.** Paste shows what's on the clipboard first, with card numbers, codes and keys masked (`•••• 1111`).
 - **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
-- **🔐 Encrypted learning.** Learned words and text shortcuts are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
+- **📝 Private notes.** An encrypted notepad in the keyboard (✎ → 📝). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
+- **🔏 Lock with your phone's PIN.** Optionally, the app screen (notes, shortcuts, settings) asks for your PIN, pattern or fingerprint, and hides itself from screenshots and the recent-apps view. No permission is needed for this.
+- **🔐 Encrypted learning.** Learned words, text shortcuts and notes are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
 - **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
 - **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. Only totals are kept, never what you typed, and they never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
@@ -48,6 +50,10 @@ Ghostboard doesn't.
 
 ### Typing
 
+- **🌐 Hindi, Punjabi, Hinglish and Pinglish.** Turn on any mix in Languages; a language key next to ☺ switches between them. Each language has its own suggestions and learns on its own.
+  - **हिन्दी:** Devanagari InScript keys (shift gives the second set of letters), a । key, and Hindi completion, prediction and autocorrect.
+  - **ਪੰਜਾਬੀ:** Gurmukhi InScript keys. No open Punjabi word list was available, so it starts empty and learns from what you type.
+  - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words.
 - **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
 - **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). **Backspace right after a correction undoes it.** Contractions too: `dont` → `don't`, `im` → `I'm`.
 - **🔮 Completion and next-word prediction**, from about 6,000 bundled word pairs plus the ones you teach it, counted on the device only.
@@ -58,7 +64,9 @@ Ghostboard doesn't.
   - long-press keys for numbers, symbols and accents (é, ñ, ß)
   - an emoji panel with recents, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
   - an optional number row, and a preview bubble over the key you press
-- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text.
+- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`.
+- **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
+- **𝓕 Fancy text.** Select text and tap 𝓕 in the toolbar to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
 - **✎ Editing toolbar.** Select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo, redo, and **Aa** to switch the selection between lower, Title and UPPER case.
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`.
 - **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
@@ -66,7 +74,8 @@ Ghostboard doesn't.
   - System, light, dark and black (OLED) themes
   - QWERTY, QWERTZ and AZERTY layouts
   - key height
-  - vibration on key press
+  - vibration and key sounds
+  - five accent colours
 - **Zero dependencies.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home.
 
 ## Install
@@ -104,10 +113,13 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`CleanTest.kt`](app/src/test/java/dev/ghostboard/CleanTest.kt) covers the link cleaner and the hidden-character detector.
 - [`SealTest.kt`](app/src/test/java/dev/ghostboard/SealTest.kt) covers secret messages (round trip, wrong passphrase, tampering) and the password generator.
 - [`CalcTest.kt`](app/src/test/java/dev/ghostboard/CalcTest.kt) covers the calculator, unit conversion and the case changer.
+- [`LangTest.kt`](app/src/test/java/dev/ghostboard/LangTest.kt) covers the Indic layouts and Hindi completion and correction.
+- [`FancyTest.kt`](app/src/test/java/dev/ghostboard/FancyTest.kt) and [`PunctTest.kt`](app/src/test/java/dev/ghostboard/PunctTest.kt) cover fancy text and smart punctuation.
 
 ## Roadmap
 
-- [ ] Dictionaries for more languages (the layouts are there; the word lists are not)
+- [ ] A Punjabi (Gurmukhi) word list
+- [ ] Dictionaries for more languages
 - [ ] Long-press popups drawn over the key, instead of choices in the strip
 - [ ] A faster swipe index for very large vocabularies
 
@@ -118,3 +130,7 @@ Code: MIT.
 The word list in `app/src/main/assets/words_en.txt` is trimmed from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave, built from OpenSubtitles 2018, and licensed [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes: kept plain lowercase words and the top 30,000 entries.
 
 The next-word pairs in `app/src/main/assets/pairs_en.txt` are counted from English sentences by [Tatoeba](https://tatoeba.org), licensed [CC-BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/). They're rebuilt with [`tools/build_pairs.py`](tools/build_pairs.py), which keeps the top 3 next words for the 6,000 most common previous words and drops Tatoeba's stock character names.
+
+The Hindi word list in `app/src/main/assets/words_hi.txt` is trimmed from FrequencyWords' `hi_full.txt` (same source and licence as above). Changes: kept Devanagari words seen at least twice.
+
+The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt` are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.

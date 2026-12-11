@@ -25,6 +25,15 @@ class Prefs(private val ctx: Context) {
     var numberRow: Boolean get() = p.getBoolean("numberRow", false); set(v) = p.edit().putBoolean("numberRow", v).apply()
     var keyPopup: Boolean get() = p.getBoolean("keyPopup", true); set(v) = p.edit().putBoolean("keyPopup", v).apply()
     var oneHand: String get() = p.getString("oneHand", "off")!!; set(v) = p.edit().putString("oneHand", v).apply()
+    var smartPunct: Boolean get() = p.getBoolean("smartPunct", true); set(v) = p.edit().putBoolean("smartPunct", v).apply()
+    var sounds: Boolean get() = p.getBoolean("sounds", false); set(v) = p.edit().putBoolean("sounds", v).apply()
+    var lock: Boolean get() = p.getBoolean("lock", false); set(v) = p.edit().putBoolean("lock", v).apply()
+    var accent: String get() = p.getString("accent", "blue")!!; set(v) = p.edit().putString("accent", v).apply()
+    /** Languages the 🌐 key cycles through, and the one in use. */
+    var langs: Set<String>
+        get() = p.getStringSet("langs", null)?.takeIf { it.isNotEmpty() } ?: setOf("en")
+        set(v) = p.edit().putStringSet("langs", v).apply()
+    var lang: String get() = p.getString("lang", "en")!!.takeIf { it in langs } ?: langs.first(); set(v) = p.edit().putString("lang", v).apply()
     var recentEmoji: List<String>
         get() = p.getString("recentEmoji", "")!!.split(' ').filter { it.isNotEmpty() }
         set(v) = p.edit().putString("recentEmoji", v.take(24).joinToString(" ")).apply()
@@ -81,6 +90,12 @@ class Prefs(private val ctx: Context) {
         const val GHOST = "ghost"
         const val LIVE = "live"
         const val INCOGNITO = "incognito"
+        /** Accent colours: (on dark, on light). */
+        val ACCENTS = linkedMapOf(
+            "blue" to (0xFFA4BEFF.toInt() to 0xFF3D63DD.toInt()), "green" to (0xFF7BD88F.toInt() to 0xFF1E8E3E.toInt()),
+            "pink" to (0xFFFF8FB8.toInt() to 0xFFC2185B.toInt()), "orange" to (0xFFFFB870.toInt() to 0xFFD9650B.toInt()),
+            "purple" to (0xFFC9A4FF.toInt() to 0xFF7A3FD1.toInt()),
+        )
         val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden", "tkeys", "tdels", "tds")
 
         private val BROWSERS_SOCIAL = setOf(

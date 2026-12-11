@@ -2,6 +2,7 @@ package dev.ghostboard
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -13,6 +14,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -20,11 +22,15 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /** The app screen: status, a place to try the keyboard, the privacy report, then settings in cards. */
 class SetupActivity : Activity() {
     private val prefs by lazy { Prefs(this) }
     private lateinit var body: LinearLayout
+    private val ACCENT get() = (Prefs.ACCENTS[prefs.accent] ?: Prefs.ACCENTS.getValue("blue")).first
+    private var unlocked = false
+    private var asking = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -44,7 +50,30 @@ class SetupActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Locked: recents thumbnails and screenshots show nothing, and the content waits for your PIN.
+        if (prefs.lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (prefs.lock && !unlocked) { body.removeAllViews(); if (!asking) unlock(); return }
         build()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!asking) unlocked = false  // lock again whenever the screen is left
+    }
+
+    private fun unlock() {
+        @Suppress("DEPRECATION")
+        val i = getSystemService(KeyguardManager::class.java)
+            .createConfirmDeviceCredentialIntent("Ghostboard", "Unlock to see your notes, shortcuts and settings")
+        if (i == null) { unlocked = true; build(); return }  // no screen lock set any more
+        asking = true
+        @Suppress("DEPRECATION") startActivityForResult(i, 1)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        asking = false
+        if (resultCode == RESULT_OK) unlocked = true else finish()
     }
 
     private fun build() {
@@ -64,20 +93,46 @@ class SetupActivity : Activity() {
             toggle("Hide the word while typing", "The strip shows •••• so people nearby can't read it", { prefs.blur }) { prefs.blur = it }
             toggle("Clipboard history", "Last 10 copies, memory only, gone in 5 minutes", { prefs.clipHistory }) { prefs.clipHistory = it }
             choice("Clear clipboard after", listOf("Never" to 0, "30 s" to 30, "1 min" to 60, "5 min" to 300), prefs.clipSeconds) { prefs.clipSeconds = it }
+            toggle("Lock this screen", "Needs your phone's PIN, pattern or fingerprint to open", { prefs.lock }) { on ->
+                if (on && !getSystemService(KeyguardManager::class.java).isDeviceSecure) {
+                    Toast.makeText(this@SetupActivity, "Set a screen lock in your phone's settings first.", Toast.LENGTH_LONG).show()
+                    build()
+                } else { prefs.lock = on; unlocked = true }
+            }
             choice("Forget words you stop using after", listOf("Never" to 0, "30 days" to 30, "90 days" to 90), prefs.forgetDays) { prefs.forgetDays = it }
         }
 
         section("Keyboard").apply {
             choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
             choice("Layout", listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
+            choice("Accent", listOf("Blue" to "blue", "Green" to "green", "Pink" to "pink", "Orange" to "orange", "Purple" to "purple"), prefs.accent) { prefs.accent = it; build() }
             choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
             slider()
             toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
+            toggle("Key sounds", "The phone's own key click", { prefs.sounds }) { prefs.sounds = it }
+            toggle("Smart punctuation", "-- to —, ... to …, curly quotes, and ( [ \" close themselves", { prefs.smartPunct }) { prefs.smartPunct = it }
+        }
+
+        section("Languages").apply {
+            addView(label("Turn on more than one and a language key appears next to ☺. Tap it to switch.", 14f, DIM).apply {
+                setPadding(dp(18), dp(16), dp(18), dp(8))
+            })
+            val desc = mapOf(
+                "en" to "English", "hinglish" to "Hindi in English letters, mixed with English",
+                "hi" to "Hindi in Devanagari, InScript keys", "pa" to "Punjabi in Gurmukhi, InScript keys. Learns as you type",
+                "pinglish" to "Punjabi in English letters, mixed with English",
+            )
+            for (l in Langs.ALL) toggle(l.name, desc[l.id], { l.id in prefs.langs }) { on ->
+                val next = if (on) prefs.langs + l.id else prefs.langs - l.id
+                prefs.langs = next.ifEmpty { setOf("en") }
+                build()
+            }
         }
 
         shortcuts()
+        notes()
         apps()
 
         section("Tricks").apply {
@@ -219,6 +274,48 @@ class SetupActivity : Activity() {
                     Shortcuts.save(this, Shortcuts.load(this).toMutableMap().apply { old?.let(::remove); put(k, v) })
                 }
                 build()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---- private notes ----
+
+    private fun notes() {
+        val c = section("Private notes")
+        val all = Notes.load(this)
+        c.addView(label("In the keyboard, ✎ → 📝 lists these. Tap one to insert it. Encrypted on this phone.", 14f, DIM).apply {
+            setPadding(dp(18), dp(16), dp(18), dp(8))
+        })
+        all.forEachIndexed { i, n ->
+            c.item({ editNote(i, n) }) {
+                addView(label(n.replace('\n', ' '), 15f, INK).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label("✕", 16f, DIM).apply {
+                    setPadding(dp(14), dp(8), dp(4), dp(8))
+                    contentDescription = "Delete note"
+                    setOnClickListener { Notes.save(this@SetupActivity, all.filterIndexed { j, _ -> j != i }); build() }
+                })
+            }
+        }
+        c.item({ editNote(-1, "") }) { addView(label("+  Add note", 16f, ACCENT)) }
+    }
+
+    private fun editNote(i: Int, text: String) {
+        val f = EditText(this).apply {
+            hint = "Note"; setText(text); setTextColor(INK); setHintTextColor(DIM); minLines = 3
+            background = round(CARD2, 12); setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (i < 0) "New note" else "Edit note")
+            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(f, LinearLayout.LayoutParams(-1, -2)) })
+            .setPositiveButton("Save") { _, _ ->
+                val t = f.text.toString().trim()
+                val all = Notes.load(this).toMutableList()
+                if (i >= 0) all.removeAt(i)
+                if (t.isNotEmpty()) all.add(maxOf(i, 0).coerceAtMost(all.size), t)
+                Notes.save(this, all); build()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -391,7 +488,6 @@ class SetupActivity : Activity() {
         const val LINE = 0xFF26282F.toInt()
         const val INK = 0xFFEDEDF0.toInt()
         const val DIM = 0xFF8A8D96.toInt()
-        const val ACCENT = 0xFFA4BEFF.toInt()
         const val GOOD = 0xFF7BD88F.toInt()
 
         val MODE_NAMES = mapOf(Prefs.GHOST to "👻 Ghost", Prefs.LIVE to "◯ Live", Prefs.INCOGNITO to "🕶 Incognito")
@@ -405,6 +501,8 @@ class SetupActivity : Activity() {
             "✎" to "Tap ✎ in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
             "🔒" to "✎ → Seal encrypts your message with a passphrase. Copy a sealed one and tap Open to read it.",
             "=" to "Type =12*4 or 5km to get the answer as a suggestion.",
+            "𝓕" to "Select text, then ✎ → 𝓕 for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
+            "📅" to "Type ;date, ;time or ;now and press space.",
             "🔥" to "Long-press space to wipe everything learned, encryption key included.",
         )
     }
