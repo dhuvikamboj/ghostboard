@@ -57,6 +57,57 @@ object Calc {
         return fmt(f(m.groupValues[1].toDouble()), 3) + (if (to.startsWith("°")) "" else " ") + to
     }
 
+    private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    private val SHIFT = Regex("""(?i)^(?:today)?([+-])(\d+)([dwmy])$""")
+    private val DAY_MONTH = Regex("""(?i)^(\d{1,2})([a-z]{3})[a-z]*$|^([a-z]{3})[a-z]*(\d{1,2})$""")
+
+    /**
+     * Date math after "=": "today", "today+30d", "+2w", "-1m", "+1y" give the date; "dec25", "25dec" or
+     * "2027-01-15" give how far away it is. Null if [w] isn't one of those.
+     */
+    fun date(w: String, today: java.time.LocalDate = java.time.LocalDate.now()): String? {
+        val day = java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy", java.util.Locale.ENGLISH)
+        if (w.equals("today", true)) return today.format(day)
+        SHIFT.matchEntire(w)?.let { m ->
+            val n = m.groupValues[2].toLong() * if (m.groupValues[1] == "-") -1 else 1
+            val d = when (m.groupValues[3].lowercase()) {
+                "d" -> today.plusDays(n); "w" -> today.plusWeeks(n); "m" -> today.plusMonths(n); else -> today.plusYears(n)
+            }
+            return d.format(day)
+        }
+        val target = runCatching { java.time.LocalDate.parse(w) }.getOrNull() ?: DAY_MONTH.matchEntire(w)?.let { m ->
+            val g = m.groupValues
+            val mon = MONTHS.indexOf((g[2].ifEmpty { g[3] }).lowercase()).takeIf { it >= 0 } ?: return null
+            val dd = (g[1].ifEmpty { g[4] }).toInt()
+            val d = runCatching { java.time.LocalDate.of(today.year, mon + 1, dd) }.getOrNull() ?: return null
+            if (d.isBefore(today)) d.plusYears(1) else d  // "dec25" means the next one
+        } ?: return null
+        val n = java.time.temporal.ChronoUnit.DAYS.between(today, target)
+        val dow = target.format(java.time.format.DateTimeFormatter.ofPattern("EEE", java.util.Locale.ENGLISH))
+        return when {
+            n == 0L -> "today ($dow)"
+            n == 1L -> "tomorrow ($dow)"
+            n > 0 -> "in $n days ($dow)"
+            else -> "${-n} days ago ($dow)"
+        }
+    }
+
+    private val DICE = Regex("""(?i)^(\d{0,2})d(\d{1,4})$""")
+
+    /** After "=": "coin", "d6", "2d20", or a comma list like "pizza,dosa" to pick one. Null if [w] isn't one. */
+    fun roll(w: String, rnd: java.util.Random = java.security.SecureRandom()): String? {
+        if (w.equals("coin", true)) return if (rnd.nextBoolean()) "heads" else "tails"
+        DICE.matchEntire(w)?.let { m ->
+            val n = m.groupValues[1].ifEmpty { "1" }.toInt().coerceIn(1, 20)
+            val sides = m.groupValues[2].toInt().takeIf { it > 1 } ?: return null
+            val r = List(n) { 1 + rnd.nextInt(sides) }
+            return if (n == 1) "${r[0]}" else "${r.sum()} (${r.joinToString("+")})"
+        }
+        val opts = w.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (opts.size > 1 && opts.any { o -> o.any(Char::isLetter) }) return opts[rnd.nextInt(opts.size)]
+        return null
+    }
+
     fun fmt(d: Double, digits: Int = 10): String =
         if (d == round(d) && abs(d) < 1e15) d.toLong().toString()
         else BigDecimal(d).round(MathContext(digits)).stripTrailingZeros().toPlainString()

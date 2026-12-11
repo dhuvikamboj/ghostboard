@@ -157,6 +157,14 @@ class GhostIme : InputMethodService() {
 
     private data class Clip(val text: String, val at: Long)
     private val clips = ArrayList<Clip>()
+    private val pins by lazy { Pins.load(this).toMutableList() }
+
+    private fun togglePin(t: String) {
+        if (!pins.remove(t)) { if (pins.size >= 20) return say("20 pins is the limit. Long-press one to unpin it."); pins.add(0, t) }
+        Pins.save(this, pins)
+        say(if (t in pins) "Pinned: it stays, encrypted, until you long-press it again." else "Unpinned.")
+        clipsOpen = true; drawStrip()
+    }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private var clipSeq = 0
     private var clearing = false
@@ -169,6 +177,7 @@ class GhostIme : InputMethodService() {
             pc0?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         val raw0 = runCatching { pc0?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull().orEmpty()
         if (!sensitiveClip && raw0.isNotEmpty() && sanitizeClip(raw0)) return@OnPrimaryClipChangedListener
+        if (raw0.isNotEmpty()) Clean.phishIn(raw0)?.let { (_, why) -> say("Careful with the link you copied: $why.") }
         val s = ++clipSeq
         val secs = prefs.clipSeconds
         if (secs > 0) h.postDelayed({
@@ -194,6 +203,9 @@ class GhostIme : InputMethodService() {
      * clean in any app. True if the clip was replaced (the listener then runs again for the clean one).
      */
     private fun sanitizeClip(raw: String): Boolean {
+        // Hidden ink is invisible characters on purpose: keep it, and say it's there.
+        // ponytail: other hidden characters in the same clip are kept too.
+        if (Ink.find(raw) != null) { say("This text carries hidden ink. Tap the open lock in the toolbar to read it."); return false }
         var t = raw
         var hidden = 0
         if (prefs.hiddenChars) Clean.hidden(t).let { (x, n) -> t = x; hidden = n }
@@ -326,6 +338,7 @@ class GhostIme : InputMethodService() {
         // Typing speed: only totals are kept (keys, deletes, active tenths of a second), never what was typed.
         prefs.count("tkeys", strokes); prefs.count("tdels", dels); prefs.count("tds", (activeMs / 100).toInt())
         strokes = 0; dels = 0; activeMs = 0
+        prefs.countKeys(keyHits, keyMiss); keyHits.clear(); keyMiss.clear()
         if (ask != null) { ask = null; word.clear() }
         reading = null; choices = null; choiceRange = null; Llm.stop()
         super.onFinishInputView(finishing)
@@ -333,8 +346,14 @@ class GhostIme : InputMethodService() {
 
     // ---- typing ----
 
+    // Per-letter counts for the key heatmap: presses, and letters deleted straight after. Never which words.
+    private val keyHits = HashMap<Char, Int>()
+    private val keyMiss = HashMap<Char, Int>()
+    private val countKeys get() = ask == null && !sensitive && !noLearn
+
     private fun type(ch: String) {
         if (hold != null) return
+        if (countKeys && ch.length == 1 && ch[0].lowercaseChar() in 'a'..'z') ch[0].lowercaseChar().let { keyHits[it] = (keyHits[it] ?: 0) + 1 }
         flash = null; undo = null; accents = emptyList(); clipsOpen = false; pasteAsk = null; endSwipe()
         if (smartPair(ch)) return
         word.append(if (shift || capsLock) shifted(ch) else ch)
@@ -392,7 +411,10 @@ class GhostIme : InputMethodService() {
         if (ask == null && !sensitive && !noLearn) dels++
         when {
             hold != null -> return
-            word.isNotEmpty() -> { word.setLength(word.length - 1); update() }
+            word.isNotEmpty() -> {
+                if (countKeys) word.last().lowercaseChar().takeIf { it in 'a'..'z' }?.let { keyMiss[it] = (keyMiss[it] ?: 0) + 1 }
+                word.setLength(word.length - 1); update()
+            }
             ask != null -> return
             lastSwipe != null -> {  // backspace after a swipe deletes the whole word
                 unsend(lastSwipe!!.length); prev = swipePrev; endSwipe(); drawStrip()
@@ -455,6 +477,7 @@ class GhostIme : InputMethodService() {
             }
         }
         commitWord(typed, fix ?: core, w, sep, fix != null)
+        if (!sensitive && '.' in w) Clean.phishIn(w)?.let { (_, why) -> say("Careful with that link: $why.") }
         then()
     }
 
@@ -658,6 +681,7 @@ class GhostIme : InputMethodService() {
         lexes.values.forEach(Lexicon::wipe)
         noBackupFilesDir.listFiles()?.filter { it.name.startsWith("words") || it.name.startsWith("pairs") }?.forEach { it.delete() }
         Notes.save(this, emptyList())
+        pins.clear(); Pins.save(this, pins)
         Vault.shred()
         clearing = clip.hasPrimaryClip()
         if (clearing) clip.clearPrimaryClip()
@@ -666,7 +690,7 @@ class GhostIme : InputMethodService() {
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
-        flash = "Wiped. Learned words, shortcuts, notes, key, clipboard and history are gone."
+        flash = "Wiped. Learned words, shortcuts, notes, pins, key, clipboard and history are gone."
         keys.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         drawStrip()
     }
@@ -679,7 +703,8 @@ class GhostIme : InputMethodService() {
         if (!sensitive) {
             val w = word.toString()
             val sum = if (w.length > 1 && w[0] == '=') Calc.eval(w.substring(1))?.let(Calc::fmt) else null
-            (sum ?: Calc.convert(w))?.let { return listOf(it to false) }
+            val more = if (sum == null && w.length > 1 && w[0] == '=') w.substring(1).let { Calc.date(it) ?: Calc.roll(it) } else null
+            (sum ?: more ?: Calc.convert(w))?.let { return listOf(it to false) }
         }
         val l = lex ?: return emptyList()
         if (word.startsWith(";") && !sensitive) return (shortcuts.keys + listOf("date", "time", "now")).distinct()
@@ -795,33 +820,79 @@ class GhostIme : InputMethodService() {
         if (Seal.find(msg) != null) return say("That's already sealed.")
         askFor("Passphrase to seal with, then ⏎") { pw ->
             if (pw.isEmpty()) return@askFor say("Not sealed: the passphrase was empty.")
-            say("Sealing…")
-            Thread {
-                val box = Seal.seal(msg, pw)
-                h.post {
-                    val ic = currentInputConnection ?: return@post
-                    if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: msg.length)
-                    ic.commitText(box, 1)
-                    say("Sealed. Share the passphrase some other way.")
-                }
-            }.start()
+            askFor("Expires after 1h, 1d, 7d… (⏎ for never)", hidden = false) { e ->
+                val secs = Regex("""(\d+)\s*([hdw])""").find(e.lowercase())?.let { m ->
+                    m.groupValues[1].toLong() * when (m.groupValues[2]) { "h" -> 3600L; "d" -> 86_400L; else -> 604_800L }
+                } ?: 0L
+                val expires = if (secs > 0) System.currentTimeMillis() / 1000 + secs else 0L
+                say("Sealing…")
+                Thread {
+                    val box = Seal.seal(msg, pw, expires)
+                    h.post {
+                        val ic = currentInputConnection ?: return@post
+                        if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: msg.length)
+                        ic.commitText(box, 1)
+                        say(if (expires > 0) "Sealed until ${whenText(expires)}. Share the passphrase some other way."
+                            else "Sealed. Share the passphrase some other way.")
+                    }
+                }.start()
+            }
         }
     }
 
+    private fun whenText(epoch: Long): String = java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(epoch * 1000))
+
+    /** Opens a sealed message or hidden ink from the selection or the clipboard, inside the keyboard. */
     private fun openSealed() {
         val sel = currentInputConnection?.getSelectedText(0)?.toString()
         val copied = runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-        val box = sel?.let(Seal::find) ?: copied?.let(Seal::find)
-            ?: return say("Copy a sealed message (🔒ghost:…) first.")
+        val src = listOfNotNull(sel, copied)
+        val ink = src.firstNotNullOfOrNull(Ink::find)
+        val box = ink?.let(Seal::find) ?: if (ink == null) src.firstNotNullOfOrNull(Seal::find) else null
+        if (box == null) {
+            if (ink != null) { flash = null; reading = "Hidden ink:\n\n$ink"; render(); return }
+            return say("Copy a sealed message (🔒ghost:…) or text with hidden ink first.")
+        }
+        val exp = Seal.expiry(box)
+        if (exp > 0 && System.currentTimeMillis() / 1000 >= exp) return say("This message expired ${whenText(exp)}. Ghostboard won't open it.")
         askFor("Passphrase to open, then ⏎") { pw ->
             say("Opening…")
             Thread {
                 val text = Seal.open(box, pw)
                 h.post {
                     if (text == null) say("Wrong passphrase, or the message was changed.")
-                    else { flash = null; reading = text; render() }
+                    else {
+                        flash = null
+                        reading = (if (ink != null) "Hidden ink:\n\n" else "") + text + (if (exp > 0) "\n\n(Expires ${whenText(exp)}.)" else "")
+                        render()
+                    }
                 }
             }.start()
+        }
+    }
+
+    /** Hides a secret, optionally sealed, inside the message as invisible characters. */
+    private fun hideInk() {
+        val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        val cover = sel.ifEmpty { fieldText()?.text?.toString().orEmpty() }
+        if (cover.isBlank()) return say("Type an ordinary message first; the secret hides inside it.")
+        if (Ink.find(cover) != null) return say("That message already carries hidden ink.")
+        askFor("Secret to hide, then ⏎", hidden = false) { secret ->
+            if (secret.isBlank()) return@askFor say("Nothing hidden: the secret was empty.")
+            askFor("Passphrase to lock it (⏎ for none)") { pw ->
+                say("Hiding…")
+                Thread {
+                    val payload = if (pw.isEmpty()) secret else Seal.seal(secret, pw)
+                    h.post {
+                        val ic = currentInputConnection ?: return@post
+                        if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: cover.length)
+                        ic.commitText(Ink.hide(cover, payload), 1)
+                        say(if (pw.isEmpty()) "Hidden. Anyone with Ghostboard can read it: add a passphrase for real secrecy."
+                            else "Hidden and locked. Share the passphrase some other way.")
+                    }
+                }.start()
+            }
         }
     }
 
@@ -911,6 +982,17 @@ class GhostIme : InputMethodService() {
         choiceRange = if (sel.isNotEmpty() && et != null) (et.startOffset + minOf(et.selectionStart, et.selectionEnd)).let { it until it + sel.length }
             else if (et != null) 0 until text.length else null
         return text
+    }
+
+    /** Continue writing: one or two more sentences at the cursor, shown as a choice first. */
+    private fun continueWriting() {
+        if (sensitive) return say("The AI doesn't read password or number fields.")
+        val text = currentInputConnection?.getTextBeforeCursor(1500, 0)?.toString().orEmpty()
+        if (text.isBlank()) return say("Start writing first; the AI carries on from the cursor.")
+        val et = fieldText()
+        choiceRange = et?.let { (it.startOffset + it.selectionEnd).let { c -> c until c } }
+        val gap = if (text.last().isWhitespace()) "" else " "
+        runAi("Writing, on this phone…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90)?.let { listOf(gap + it) } }
     }
 
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
@@ -1026,6 +1108,18 @@ class GhostIme : InputMethodService() {
         say(msg)
     }
 
+    private val passWords by lazy {
+        assets.open("words_en.txt").bufferedReader().lineSequence().take(8000)
+            .map { it.substringBefore(' ').substringBefore('\t') }
+            .filter { it.length in 4..7 && it.all { c -> c in 'a'..'z' } }.distinct().toList()
+    }
+
+    private fun insertPassphrase() {
+        val w = passWords
+        currentInputConnection?.commitText(Seal.passphrase(w), 1)
+        say("Inserted a 5-word passphrase (about ${(5 * Math.log(w.size.toDouble()) / Math.log(2.0)).toInt()} bits). No copy kept.")
+    }
+
     private fun insertPassword() {
         // Straight to the app: never in the word buffer, the lexicon, history or the clipboard.
         currentInputConnection?.commitText(Seal.password(), 1)
@@ -1093,7 +1187,8 @@ class GhostIme : InputMethodService() {
                     else { stripActs = Silly.STYLES.map { (n, f) -> n to { restyle(f) } }; drawStrip() }
                 }) { act { restyle(::nextCase) } })
             addView(key("𝓕", special = true, desc = "Fancy text: bold, italic, script and more") { act { restyle(Fancy::next) } })
-            addView(key("🎲", special = true, desc = "Insert a strong password") { act { insertPassword() } })
+            addView(key("🎲", special = true, desc = "Insert a strong password. Long-press for a passphrase of words",
+                longPress = { act { insertPassphrase() } }) { act { insertPassword() } })
             addView(key("📝", special = true, desc = "Private notes") { act { openNotes() } })
             addView(key("🔒", special = true, desc = "Seal: encrypt this message with a passphrase") { act { seal() } })
             addView(key("🔓", special = true, desc = "Open a sealed message you copied") { act { openSealed() } })
@@ -1106,7 +1201,9 @@ class GhostIme : InputMethodService() {
         keys.addView(row().apply {
             addView(key("█", special = true, desc = "Redact names, numbers, emails and addresses") { act { redact() } })
             addView(key("🔥", special = true, desc = "Copy the selection to paste once") { act { burnCopy() } })
+            addView(key("🖋", special = true, desc = "Hidden ink: hide a secret inside this message") { act { hideInk() } })
             addView(key("📄", special = true, desc = "On-device AI: summarize what you copied") { act { summarize() } })
+            addView(key("✍", special = true, desc = "On-device AI: continue writing from the cursor") { act { continueWriting() } })
         })
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })
@@ -1303,7 +1400,12 @@ class GhostIme : InputMethodService() {
                 box.addView(chip("") { stripActs = null; drawStrip() }.apply { Icons.show(this, "✕", 20); contentDescription = "Close" })
             }
             clipsOpen -> {
-                clips.forEach { cl -> box.addView(chip(Guard.mask(cl.text).replace('\n', ' ').take(24)) { clipsOpen = false; insert(cl.text) }) }
+                pins.forEach { p -> box.addView(chip(Guard.mask(p).replace('\n', ' ').take(24)) { clipsOpen = false; insert(p) }.apply {
+                    Icons.lead(this, "📌"); setOnLongClickListener { togglePin(p); true }
+                }) }
+                clips.filter { it.text !in pins }.forEach { cl -> box.addView(chip(Guard.mask(cl.text).replace('\n', ' ').take(24)) { clipsOpen = false; insert(cl.text) }.apply {
+                    setOnLongClickListener { togglePin(cl.text); true }
+                }) }
                 box.addView(chip("Clear") { clips.clear(); clipsOpen = false; drawStrip() })
             }
             msg != null && word.isEmpty() -> {}
@@ -1316,7 +1418,7 @@ class GhostIme : InputMethodService() {
                     translits[lang]?.get(core.lowercase())?.let { n -> box.addView(chip(n) { nativeWord(n) }) }
                     EmojiWords.forWord(core)?.let { e -> box.addView(chip(e) { endSwipe(); pick(core); insert("$e ") }) }
                 }
-                if (word.isEmpty() && clips.isNotEmpty()) box.addView(chip("") { clipsOpen = true; drawStrip() }.apply { Icons.show(this, "📋", 20); contentDescription = "Clipboard history" })
+                if (word.isEmpty() && (clips.isNotEmpty() || pins.isNotEmpty())) box.addView(chip("") { clipsOpen = true; drawStrip() }.apply { Icons.show(this, "📋", 20); contentDescription = "Clipboard history" })
             }
         }
         strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {

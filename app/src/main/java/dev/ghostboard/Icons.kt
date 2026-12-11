@@ -19,6 +19,7 @@ object Icons {
         "💬" to R.drawable.ic_quickreply, "█" to R.drawable.ic_hide_source, "🔥" to R.drawable.ic_local_fire_department,
         "📄" to R.drawable.ic_summarize, "◧" to R.drawable.ic_vertical_split, "▭" to R.drawable.ic_fullscreen,
         "✎" to R.drawable.ic_edit, "✕" to R.drawable.ic_close, "📋" to R.drawable.ic_content_paste,
+        "🖋" to R.drawable.ic_history_edu, "✍" to R.drawable.ic_edit_note, "📌" to R.drawable.ic_push_pin,
         "👻" to R.drawable.ic_ghost, "◯" to R.drawable.ic_visibility, "🕶" to R.drawable.ic_visibility_off,
     )
 
@@ -34,9 +35,18 @@ object Icons {
         val px = (sizeDp * v.resources.displayMetrics.density).toInt()
         val d = v.context.getDrawable(res)!!.mutate().apply { setTint(v.currentTextColor) }
         v.text = ""
+        v.setHorizontallyScrolling(false)  // a centred single-line TextView scrolls sideways, carrying the icon off-view
         v.foreground = LayerDrawable(arrayOf(d)).apply { setLayerSize(0, px, px); setLayerGravity(0, Gravity.CENTER) }
         v.minWidth = px + v.paddingLeft + v.paddingRight
     }
 
     fun has(symbol: String) = symbol in MAP
+
+    /** Puts [symbol]'s icon before [v]'s text. */
+    fun lead(v: TextView, symbol: String, sizeDp: Int = 16) {
+        val px = (sizeDp * v.resources.displayMetrics.density).toInt()
+        val d = v.context.getDrawable(MAP.getValue(symbol))!!.mutate().apply { setTint(v.currentTextColor); setBounds(0, 0, px, px) }
+        v.setCompoundDrawablesRelative(d, null, null, null)
+        v.compoundDrawablePadding = px / 3
+    }
 }

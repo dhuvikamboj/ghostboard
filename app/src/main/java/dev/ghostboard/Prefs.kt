@@ -78,6 +78,18 @@ class Prefs(private val ctx: Context) {
 
     fun resetStats() = s.edit().clear().apply()
 
+    /** Adds per-letter counts: [hits] presses and [misses] letters deleted straight after being typed. */
+    fun countKeys(hits: Map<Char, Int>, misses: Map<Char, Int>) {
+        if (hits.isEmpty() && misses.isEmpty()) return
+        val e = s.edit()
+        for ((k, n) in hits) e.putInt("hk_$k", s.getInt("hk_$k", 0) + n)
+        for ((k, n) in misses) e.putInt("hm_$k", s.getInt("hm_$k", 0) + n)
+        e.apply()
+    }
+
+    /** All-time (presses, misses) for [k]. */
+    fun keyStat(k: Char) = s.getInt("hk_$k", 0) to s.getInt("hm_$k", 0)
+
     private fun weekKey() = Calendar.getInstance().let { "${it.get(Calendar.YEAR)}-${it.get(Calendar.WEEK_OF_YEAR)}" }
 
     fun dark(): Boolean = when (theme) {

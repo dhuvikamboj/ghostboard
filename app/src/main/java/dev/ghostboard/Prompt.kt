@@ -17,6 +17,8 @@ object Prompt {
     const val REPLIES = "Write 3 short replies I could send back to this message: one saying yes, one saying no, " +
         "and one asking a question. Use the message's language and alphabet. One reply per line, no labels or quotes."
 
+    const val CONTINUE = "Continue this text with one or two more sentences, in the same language, style and point of view. " +
+        "Output only the new sentences."
     const val SUMMARY = "Summarize this text in 2 or 3 short sentences. Output only the summary."
 
     /**

@@ -93,6 +93,7 @@ class SetupActivity : Activity() {
         body.removeAllViews()
         hero()
         report()
+        heatmap()
 
         section("Privacy").apply {
             toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
@@ -239,6 +240,30 @@ class SetupActivity : Activity() {
             setPadding(dp(4), dp(14), dp(4), 0)
             setOnClickListener { prefs.resetStats(); build() }
         })
+    }
+
+    /** Which letters you press most (colour) and how often you delete one straight away (%). Counts only. */
+    private fun heatmap() {
+        val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+        val stats = rows.joinToString("").associateWith { prefs.keyStat(it) }
+        val max = stats.values.maxOf { it.first }
+        if (max < 50) return  // not enough typing to say anything
+        heading("Your keys")
+        val c = card().apply { pad() }
+        for (row in rows) c.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            for (k in row) {
+                val (hits, miss) = stats.getValue(k)
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    background = round(ACCENT and 0x00FFFFFF or ((40 + 215 * hits / max) shl 24), 8)
+                    addView(label(k.toString(), 16f, INK, bold = true).apply { gravity = Gravity.CENTER })
+                    addView(label(if (hits >= 20) "${100 * miss / hits}%" else "", 10f, INK).apply { gravity = Gravity.CENTER })
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { if (row.length < 10) { val m = dp(14) * (10 - row.length); marginStart = m; marginEnd = m } })
+        c.addView(label("Brighter keys get more presses. The % is how often that letter was deleted right after you typed it. " +
+            "Only counts per letter are kept, never what you typed. Reset above clears this too.", 13f, DIM).apply { setPadding(dp(4), dp(14), dp(4), 0) })
     }
 
     // ---- text shortcuts ----
@@ -553,8 +578,11 @@ class SetupActivity : Activity() {
             "é" to "Long-press a letter for numbers, symbols and accents.",
             "⇪" to "Tap shift twice for caps lock.",
             "✎" to "Tap the pencil in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
-            "🔒" to "Pencil → lock encrypts your message with a passphrase. Copy a sealed one and tap Open to read it.",
-            "=" to "Type =12*4 or 5km to get the answer as a suggestion.",
+            "🔒" to "Pencil → lock encrypts your message with a passphrase, and can make it expire. Copy a sealed one and tap Open to read it.",
+            "🖋" to "Pencil → quill hides a secret inside an ordinary message as invisible characters.",
+            "📌" to "Open the clipboard chip and long-press a clip to pin it for good.",
+            "=" to "Type =12*4 or 5km to get the answer as a suggestion. Dates too: =today+30d, =dec25.",
+            "🎲" to "Type =d6, =2d20, =coin or =pizza,dosa,biryani to roll, flip or pick one.",
             "𝓕" to "Select text, then pencil → text style for 𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, s̶t̶r̶i̶k̶e̶ and more. Tap again for the next style.",
             "📅" to "Type ;date, ;time or ;now and press space.",
             "🔥" to "Long-press space to wipe everything learned, encryption key included.",

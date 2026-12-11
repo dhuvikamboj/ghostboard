@@ -31,12 +31,14 @@ Ghostboard doesn't.
 - **🛡 Screen-capture shield.** The keyboard window is marked secure, so screen recorders, screenshots and remote-support tools see a black box instead of your keys.
 - **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Long-press the ghost to set the mode for the app you're in.
 - **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
+- **🎣 Phishing link warning.** A link you type or copy gets a warning when its address is a look-alike (`paypa1.com`, `g00gle.com`), puts a brand on someone else's domain (`paypal.com-secure.io`), hides letters from another alphabet (Cyrillic `аpple.com`, punycode `xn--…`), or is a bare IP address. It checks about 25 commonly faked brands, so it's a seatbelt, not a guarantee.
 - **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
 - **🙈 Shoulder-surf blur** (optional). In ghost mode the strip shows `••••` instead of the word you're typing.
-- **🔒 Secret messages.** The lock button in the editing toolbar encrypts what you wrote with a passphrase (AES-256-GCM, PBKDF2 key), so any chat app only ever sees `🔒ghost:…`. Your friend copies it and taps Open to read it inside their keyboard; the app never gets the plain text. The passphrase is typed into Ghostboard itself, never into the app.
-- **🎲 Password generator.** Inserts a strong 20-character password. Never learned, saved or copied.
+- **🔒 Secret messages.** The lock button in the editing toolbar encrypts what you wrote with a passphrase (AES-256-GCM, PBKDF2 key), so any chat app only ever sees `🔒ghost:…`. Your friend copies it and taps Open to read it inside their keyboard; the app never gets the plain text. The passphrase is typed into Ghostboard itself, never into the app. Seals can **expire** (1h, 1d, 7d…): after that Ghostboard refuses to open them. The expiry is locked into the message so it can't be edited, but it's enforced by Ghostboard, not by the maths: someone with the passphrase and their own decoder could still read it.
+- **🖋 Hidden ink.** The quill button hides a secret inside an ordinary message as invisible characters: the chat shows `See you at 5`, while a friend with Ghostboard copies it and taps Open to read what's hidden. Add a passphrase and the hidden part is sealed too; without one, anyone who knows the trick can read it. Some apps strip invisible characters, and then the ink is lost.
+- **🎲 Password generator.** Inserts a strong 20-character password; long-press for a passphrase of 5 common words (`ceiling-calls-witch-sobbing-mole`, about 61 bits). Never learned, saved or copied.
 - **📋 Paste preview.** Paste shows what's on the clipboard first, with card numbers, codes and keys masked (`•••• 1111`).
-- **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
+- **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept. **📌 Pins:** long-press a clip to pin it (an address, a UPI ID); pins stay, encrypted with the Keystore key, until you long-press them again.
 - **📝 Private notes.** An encrypted notepad in the keyboard (editing toolbar → the note button). You write notes in the keyboard itself, so no app sees the draft, and a note reaches an app only when you tap it. Hidden while the phone is locked.
 - **🔏 Lock with your phone's PIN.** Optionally, the app screen (notes, shortcuts, settings) asks for your PIN, pattern or fingerprint, and hides itself from screenshots and the recent-apps view. No permission is needed for this.
 - **🔐 Encrypted learning.** Learned words, text shortcuts and notes are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
@@ -57,6 +59,7 @@ Ghostboard doesn't.
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
   - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
   - **The reply button** helps you answer. Copy the messages you got (one or several), tap it, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
+  - **Continue writing** carries on from the cursor with a sentence or two; tap it to insert.
   - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard.
   - The keyboard can't see the chat itself: it only knows what you copied, kept in memory for 5 minutes.
   - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
@@ -67,7 +70,7 @@ Ghostboard doesn't.
   - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words. The strip also offers the word in its own script: type `kya` and tap `क्या`, or `ghar` and tap `ਘਰ` (about 10,000 Hindi and 7,000 Punjabi words).
 - **😀 Emoji suggestions.** Type `pizza`, `chai` or `pyaar` and a 🍕, ☕ or ❤️ chip appears. About 150 English and Hinglish words, matched on the phone.
 - **⌫ Swipe to delete words.** Slide left from backspace: the strip says how many words will go (one more every few millimetres), and letting go deletes them. Slide back to keep everything.
-- **🤪 Silly styles.** Select text and long-press **Aa** for mOcK, uwu, ƎSᴚƎΛƎᴚ and uʍop ǝpᴉsdn.
+- **🤪 Silly styles.** Select text and long-press **Aa** for mOcK, uwu, ƎSᴚƎΛƎᴚ, uʍop ǝpᴉsdn, ··· −−− ··· Morse and ⠃⠗⠇ Braille.
 - **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
 - **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). **Backspace right after a correction undoes it.** Contractions too: `dont` → `don't`, `im` → `I'm`.
 - **🔮 Completion and next-word prediction**, from about 6,000 bundled word pairs plus the ones you teach it, counted on the device only.
@@ -82,7 +85,9 @@ Ghostboard doesn't.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
 - **𝓕 Fancy text.** Select text and tap the text-style button in the toolbar to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
 - **✏️ Editing toolbar.** Tap the pencil at the right of the strip for select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo, redo, and **Aa** to switch the selection between lower, Title and UPPER case.
-- **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`.
+- **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`. Dates: `=today+30d` → `Sun, 10 Jan 2027`, `=dec25` → `in 14 days (Fri)`. And for deciding things: `=d6`, `=2d20`, `=coin`, or `=pizza,dosa,biryani` to pick one.
+- **🔥 Key heatmap.** The app screen shows which letters you press most and how often each one gets deleted right after you type it, from per-letter counts only.
+- **(◕‿◕) Kaomoji.** The ツ tab in the emoji panel has about 50 text faces.
 - **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
 - **🎨 Settings:**
   - System, light, dark and black (OLED) themes
@@ -142,6 +147,7 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`PromptTest.kt`](app/src/test/java/dev/ghostboard/PromptTest.kt) covers the AI prompt format and cleaning up the model's answers.
 - [`LangTest.kt`](app/src/test/java/dev/ghostboard/LangTest.kt) covers the Indic layouts and Hindi completion and correction.
 - [`FunTest.kt`](app/src/test/java/dev/ghostboard/FunTest.kt) covers redaction, silly styles and emoji words.
+- [`MoreTest.kt`](app/src/test/java/dev/ghostboard/MoreTest.kt) covers hidden ink, phishing links, expiring seals, passphrases, date math, dice, Morse and Braille.
 - [`FancyTest.kt`](app/src/test/java/dev/ghostboard/FancyTest.kt) and [`PunctTest.kt`](app/src/test/java/dev/ghostboard/PunctTest.kt) cover fancy text and smart punctuation.
 
 ## Roadmap
