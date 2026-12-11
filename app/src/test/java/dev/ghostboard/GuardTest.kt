@@ -49,4 +49,10 @@ class GuardTest {
         assertEquals("street address", Guard.scan("come to 12 Oak Tree Way")?.kind)
         assertNull(Guard.scan("I have 2 cats on the way"))
     }
+
+    @Test fun masksSecretsInsideText() {
+        assertEquals("card •••• •••• •••• 1111 thanks", Guard.mask("card 4111 1111 1111 1111 thanks"))
+        assertEquals("code •••••• ok", Guard.mask("code 123456 ok"))
+        assertEquals("see you at 5", Guard.mask("see you at 5"))
+    }
 }

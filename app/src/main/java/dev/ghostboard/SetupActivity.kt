@@ -154,6 +154,21 @@ class SetupActivity : Activity() {
                 addView(label(name, 13f, DIM))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
         }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = -dp(4); marginEnd = -dp(4) })
+        // Typing speed, from totals only: keys, deletes and active time. Needs a little typing to mean anything.
+        val k = prefs.stat("week", "tkeys"); val ds = prefs.stat("week", "tds")
+        val speed = if (k >= 50 && ds > 0) listOf(
+            "%d".format((k / 5.0 / (ds / 600.0)).toInt()) to "words per minute",
+            "%d%%".format(((1 - prefs.stat("week", "tdels").toDouble() / k).coerceIn(0.0, 1.0) * 100).toInt()) to "keys not deleted",
+        ) else listOf("–" to "words per minute", "–" to "keys not deleted")
+        c.addView(LinearLayout(this).apply {
+            for ((v, name) in speed) addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = round(CARD2, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(label(v, 24f, ACCENT, bold = true))
+                addView(label(name, 13f, DIM))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = -dp(4); marginEnd = -dp(4) })
         c.addView(label("Reset", 14f, ACCENT).apply {
             setPadding(dp(4), dp(14), dp(4), 0)
             setOnClickListener { prefs.resetStats(); build() }
@@ -387,7 +402,9 @@ class SetupActivity : Activity() {
             "␣" to "Double-tap space for a period. Slide on space to move the cursor.",
             "é" to "Long-press a letter for numbers, symbols and accents.",
             "⇪" to "Tap shift twice for caps lock.",
-            "✎" to "Tap ✎ in the strip for select, copy, paste, cursor keys and undo.",
+            "✎" to "Tap ✎ in the strip for select, copy, paste, cursor keys, undo, case, passwords and secret messages.",
+            "🔒" to "✎ → Seal encrypts your message with a passphrase. Copy a sealed one and tap Open to read it.",
+            "=" to "Type =12*4 or 5km to get the answer as a suggestion.",
             "🔥" to "Long-press space to wipe everything learned, encryption key included.",
         )
     }

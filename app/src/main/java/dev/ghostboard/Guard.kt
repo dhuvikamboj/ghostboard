@@ -44,6 +44,19 @@ object Guard {
         return null
     }
 
+    /** [t] with every secret found in it masked, keeping the last 4 characters of long ones ("•••• 1111"). */
+    fun mask(t: String): String {
+        val out = StringBuilder(t)
+        // ponytail: scans at every word end, O(words × patterns); fine for clipboard-sized text.
+        for (end in 1..t.length) {
+            if (end < t.length && !t[end].isWhitespace()) continue
+            val hit = scan(t.substring(0, end)) ?: continue
+            val start = end - hit.len
+            for (k in start until if (hit.len > 8) end - 4 else end) if (out[k].isLetterOrDigit()) out[k] = '•'
+        }
+        return out.toString()
+    }
+
     fun luhn(d: String): Boolean = d.reversed().mapIndexed { i, c ->
         val n = c - '0'
         if (i % 2 == 1) (n * 2).let { if (it > 9) it - 9 else it } else n

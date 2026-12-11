@@ -33,10 +33,13 @@ Ghostboard doesn't.
 - **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
 - **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
 - **🙈 Shoulder-surf blur** (optional). In ghost mode the strip shows `••••` instead of the word you're typing.
+- **🔒 Secret messages.** ✎ → Seal encrypts what you wrote with a passphrase (AES-256-GCM, PBKDF2 key), so any chat app only ever sees `🔒ghost:…`. Your friend copies it and taps Open to read it inside their keyboard; the app never gets the plain text. The passphrase is typed into Ghostboard itself, never into the app.
+- **🎲 Password generator.** Inserts a strong 20-character password. Never learned, saved or copied.
+- **📋 Paste preview.** Paste shows what's on the clipboard first, with card numbers, codes and keys masked (`•••• 1111`).
 - **⏳ Self-destructing clipboard.** Copies are cleared after 60 seconds (or 30 s, 5 min, or never). **Clipboard history** keeps your last 10 copies **in memory only**, each gone after 5 minutes. Anything that looks like a secret, or that Android marks sensitive, is never kept.
 - **🔐 Encrypted learning.** Learned words and text shortcuts are stored with AES-256-GCM, using a key held in the Android Keystore. **Auto-forget** (30 or 90 days) drops words you've stopped using.
 - **🔥 Panic wipe.** Long-press space to erase everything learned, the clipboard and its history. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
-- **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, typos fixed and words scrubbed. The counts never leave the phone.
+- **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. Only totals are kept, never what you typed, and they never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
   ```bash
   aapt dump permissions app-debug.apk
@@ -53,10 +56,11 @@ Ghostboard doesn't.
   - double-tap space for ". "
   - slide on space to move the cursor
   - long-press keys for numbers, symbols and accents (é, ñ, ß)
-  - an emoji panel with recents
+  - an emoji panel with recents, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
   - an optional number row, and a preview bubble over the key you press
 - **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text.
-- **✎ Editing toolbar.** Select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo and redo.
+- **✎ Editing toolbar.** Select all, copy, cut, paste, cursor keys (with a Select mode that extends the selection), Home/End, undo, redo, and **Aa** to switch the selection between lower, Title and UPPER case.
+- **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`.
 - **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
 - **🎨 Settings:**
   - System, light, dark and black (OLED) themes
@@ -98,6 +102,8 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`SwipeTest.kt`](app/src/test/java/dev/ghostboard/SwipeTest.kt) decodes 50 deliberately sloppy synthetic swipes. It requires at least 90% of them to come out right first time, and every one to appear among the alternatives.
 - [`ScrubTest.kt`](app/src/test/java/dev/ghostboard/ScrubTest.kt) covers the writing-style scrubber.
 - [`CleanTest.kt`](app/src/test/java/dev/ghostboard/CleanTest.kt) covers the link cleaner and the hidden-character detector.
+- [`SealTest.kt`](app/src/test/java/dev/ghostboard/SealTest.kt) covers secret messages (round trip, wrong passphrase, tampering) and the password generator.
+- [`CalcTest.kt`](app/src/test/java/dev/ghostboard/CalcTest.kt) covers the calculator, unit conversion and the case changer.
 
 ## Roadmap
 

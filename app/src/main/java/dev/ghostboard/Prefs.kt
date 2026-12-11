@@ -81,7 +81,7 @@ class Prefs(private val ctx: Context) {
         const val GHOST = "ghost"
         const val LIVE = "live"
         const val INCOGNITO = "incognito"
-        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden")
+        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden", "tkeys", "tdels", "tds")
 
         private val BROWSERS_SOCIAL = setOf(
             "com.android.chrome", "org.mozilla.firefox", "com.brave.browser", "com.microsoft.emmx",
