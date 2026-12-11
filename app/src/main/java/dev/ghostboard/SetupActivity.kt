@@ -56,6 +56,15 @@ class SetupActivity : Activity() {
         build()
     }
 
+    // The keyboard picker is a dialog, so picking Ghostboard there doesn't resume this screen: refresh when it closes.
+    private fun isCurrent() = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
+    private var shownCurrent: Boolean? = null
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && shownCurrent != null && shownCurrent != isCurrent() && !(prefs.lock && !unlocked)) build()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!asking) unlocked = false  // lock again whenever the screen is left
@@ -165,7 +174,7 @@ class SetupActivity : Activity() {
 
         val imm = getSystemService(InputMethodManager::class.java)
         val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
-        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
+        val current = isCurrent().also { shownCurrent = it }
         if (enabled && current) {
             body.addView(label("●  Active keyboard", 14f, GOOD).apply {
                 background = round(GOOD and 0x00FFFFFF or 0x22000000, 99)
