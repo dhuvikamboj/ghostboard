@@ -22,6 +22,8 @@ object Prompt {
 
     const val CONTINUE = "Continue the text with one or two more sentences, in the same language, style and point of view. " +
         "Output only the new sentences."
+    const val EXPLAIN = "Explain the text in plain, simple words: what it means and what the sender wants. " +
+        "Two or three short sentences. Output only the explanation."
     const val SUMMARY = "Summarize the text in 2 or 3 short sentences. Output only the summary."
 
     /**
@@ -62,6 +64,15 @@ object Prompt {
             "<|im_start|>user\n${text.replace("<|im_", "<| im_")}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
     /** Drops stray think tags, a leading "Here is…:" line and wrapping quotes. */
+    /** The last sentence of [t]: after the previous . ! ? or line break. */
+    fun lastSentence(t: String): String {
+        val s = t.trimEnd()
+        return s.substring(s.dropLast(1).indexOfLast { it in ".!?\n" } + 1).trim()
+    }
+
+    /** The {blanks} in a shortcut, in order, each once: "Meet at {time} in {place}" -> [time, place]. */
+    fun blanks(s: String) = Regex("\\{([^{}\\n]{1,24})\\}").findAll(s).map { it.groupValues[1] }.distinct().toList()
+
     fun clean(s: String): String {
         var t = s.replace(Regex("(?s)<think>.*?</think>"), "").replace("<|im_end|>", "").trim()
         val first = t.lineSequence().firstOrNull().orEmpty()

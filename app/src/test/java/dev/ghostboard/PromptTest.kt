@@ -46,4 +46,12 @@ class PromptTest {
         assertEquals(listOf("Sure, see you!", "haan bilkul", "Can't today"),
             Prompt.replies("Here are some replies:\n1. Sure, see you!\n- \"haan bilkul\"\nSure, see you!\n\n3) Can't today\nextra"))
     }
+
+    @Test fun lastSentenceAndBlanks() {
+        assertEquals("i has two cat.", Prompt.lastSentence("Hello there. i has two cat. "))
+        assertEquals("one line only!", Prompt.lastSentence("one line only!"))
+        assertEquals("new line here.", Prompt.lastSentence("first\nnew line here."))
+        assertEquals(listOf("time", "place"), Prompt.blanks("Meet at {time} in {place}? {time} works."))
+        assertEquals(emptyList<String>(), Prompt.blanks("no blanks {} or {\n}"))
+    }
 }

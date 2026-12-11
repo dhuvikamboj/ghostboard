@@ -28,8 +28,9 @@ Ghostboard doesn't.
   - **password-like strings**
 
   Erase removes the whole secret, including any part already in the field. The guard is off in password, number and phone fields, where secrets belong.
+- **🔢 Scrambled PIN pad.** In PIN fields the digits come in a new random order each time, so smudges on the screen and people watching your hand don't give the PIN away. On by default; turn it off in Privacy.
 - **🛡 Screen-capture shield.** The keyboard window is marked secure, so screen recorders, screenshots and remote-support tools see a black box instead of your keys.
-- **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Picking a mode from the ghost menu remembers it for the app you're in.
+- **🕶 Per-app modes.** Browsers and social apps get Ghost, notes apps get Live, and banking and payment apps get Incognito, which learns nothing and keeps no clipboard history. Picking a mode from the ghost menu remembers it for the app you're in. After picking Incognito you can tap **10 min** or **1 hour** to make it every app's mode for a while.
 - **🔗 Link cleaner.** Tracking tags (`utm_*`, `fbclid`, `gclid`, `si`, `igshid` and more) are stripped from links you type, and from links you copy in any app, so they paste clean.
 - **🎣 Phishing link warning.** A link you type or copy gets a warning when its address is a look-alike (`paypa1.com`, `g00gle.com`), puts a brand on someone else's domain (`paypal.com-secure.io`), hides letters from another alphabet (Cyrillic `аpple.com`, punycode `xn--…`), or is a bare IP address. It checks about 25 commonly faked brands, so it's a seatbelt, not a guarantee.
 - **🫥 Hidden-text detector.** Some documents are watermarked with zero-width characters or look-alike letters (a Cyrillic `а` inside an English word) to trace who leaked them. Ghostboard removes them from what you copy and tells you how many it found.
@@ -47,7 +48,7 @@ Ghostboard doesn't.
 - **🕵️ Private tabs detected.** When a browser's incognito tab (or any app) asks keyboards not to learn, Ghostboard switches to incognito and ghost mode by itself and says so in the strip.
 - **👆 Panic gesture.** Triple-tap the ghost (or ghost menu → **Hide**) to make everything vanish at once: the word you're typing, the clipboard and its history, and any AI answer, then the keyboard hides itself.
 - **🔥 Panic wipe.** Long-press space, then **Yes, wipe**, to erase everything learned, notes, pins, the clipboard and its history. It asks first, so a long press by accident wipes nothing. It also **destroys the encryption key**, so any copy of the files becomes unreadable.
-- **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. Only totals are kept, never what you typed, and they never leave the phone.
+- **📊 Privacy report.** The app screen counts, for this week and all time, how many keystrokes were hidden, secrets stopped, clipboard wipes, links cleaned, hidden characters removed, typos fixed and words scrubbed, plus your typing speed and accuracy. **Milestones** (first secret stopped, first sealed message, 10,000 keystrokes hidden…) tick off as you go. Only totals are kept, never what you typed, and they never leave the phone.
 - **📴 No internet. Provably.** The APK requests **zero permissions**. Check it yourself:
   ```bash
   aapt dump permissions app-debug.apk
@@ -60,7 +61,10 @@ Ghostboard doesn't.
   - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
   - **The reply button** helps you answer. Copy the messages you got (one or several), tap it, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
   - **Continue writing** carries on from the cursor with a sentence or two; tap it to insert.
-  - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard.
+  - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard. **Explain** says in plain words what a confusing message means and what the sender wants.
+  - **Ask** takes your own instruction. Tap **☆ Save prompt** under the answer and it becomes a button in the AI tab (long-press to remove).
+  - **Live preview:** while the model writes, the strip shows the answer word by word next to a spinner and a **Stop** button, which keeps what's written so far.
+  - **Fix as you type** (off by default, in the AI settings): after each sentence, the corrected version waits in the strip; tap it to swap it in.
   - The keyboard can't see the chat itself: it only knows what you copied, kept in memory for 5 minutes.
   - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
   - You load the model once from a file (see [On-device AI](#on-device-ai)). The app still requests zero permissions.
@@ -70,7 +74,7 @@ Ghostboard doesn't.
   - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words. The strip also offers the word in its own script: type `kya` and tap `क्या`, or `ghar` and tap `ਘਰ` (about 10,000 Hindi and 7,000 Punjabi words).
 - **😀 Emoji suggestions.** Type `pizza`, `chai` or `pyaar` and a 🍕, ☕ or ❤️ chip appears. About 150 English and Hinglish words, matched on the phone.
 - **⌫ Swipe to delete words.** Slide left from backspace: the strip says how many words will go (one more every few millimetres), and letting go deletes them. Slide back to keep everything.
-- **🤪 Silly styles.** Select text, then tools → Edit → **Styles** for mOcK, uwu, ƎSᴚƎΛƎᴚ, uʍop ǝpᴉsdn, ··· −−− ··· Morse and ⠃⠗⠇ Braille.
+- **🤪 Silly styles.** Select text, then tools → Edit → **Styles** for mOcK, uwu, ƎSᴚƎΛƎᴚ, uʍop ǝpᴉsdn, ··· −−− ··· Morse, ⠃⠗⠇ Braille, Z̷a̷l̷g̷o̷ glitch, ⓑⓤⓑⓑⓛⓔ, ᵗⁱⁿʸ, ｗｉｄｅ and 🅱🅻🅾🅲🅺 letters.
 - **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
 - **✍️ Autocorrect, fully offline.** It uses a bundled list of the 30,000 most common English words, finds matches one or two typos away, and gives a bonus to letters that sit next to each other on the keyboard (`hrllo` → `hello`). **Backspace right after a correction undoes it.** Contractions too: `dont` → `don't`, `im` → `I'm`.
 - **🔮 Completion and next-word prediction**, from about 6,000 bundled word pairs plus the ones you teach it, counted on the device only.
@@ -81,7 +85,7 @@ Ghostboard doesn't.
   - long-press keys for numbers, symbols and accents (é, ñ, ß)
   - an emoji panel with recents, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
   - an optional number row, and a preview bubble over the key you press
-- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`.
+- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`. **Templates:** put blanks in the text, like `Meet at {time} in {place}?`, and the keyboard asks for each one in the strip before typing it.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
 - **𝓕 Fancy text.** Select text, then tools → Edit → **Fancy** to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
 - **🧭 Easy to learn.** The settings screen opens with three basics (the ghost, the pencil, hold space), the strip says what your mode does in words, and the app has its own ghost icon.
@@ -89,6 +93,7 @@ Ghostboard doesn't.
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`. Dates: `=today+30d` → `Sun, 10 Jan 2027`, `=dec25` → `in 14 days (Fri)`. And for deciding things: `=d6`, `=2d20`, `=coin`, or `=pizza,dosa,biryani` to pick one.
 - **🔥 Key heatmap.** The app screen shows which letters you press most and how often each one gets deleted right after you type it, from per-letter counts only.
 - **(◕‿◕) Kaomoji.** The ツ tab in the emoji panel has about 50 text faces.
+- **⌨️ Split keys.** In landscape and on tablets the letters split into two halves for your thumbs (turn off in Keyboard). In landscape the keys also get shorter so the whole keyboard fits.
 - **🤏 One-handed mode.** Squeezes the keys to the left or right, with buttons to switch sides or go back.
 - **🎨 Settings:**
   - System, light, dark and black (OLED) themes

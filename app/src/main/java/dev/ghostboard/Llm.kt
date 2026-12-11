@@ -33,4 +33,8 @@ object Llm {
     private external fun nativeFree()
     private external fun nativeGenerate(prompt: ByteArray, grammar: ByteArray, maxTokens: Int, temp: Float): ByteArray?
     external fun stop()
+
+    /** What the answer in progress says so far (not synchronized: safe to call while [chat] runs). */
+    fun partial(): String = Prompt.clean(String(nativePartial(), Charsets.UTF_8).trimEnd('\uFFFD'))
+    private external fun nativePartial(): ByteArray
 }

@@ -94,9 +94,11 @@ class SetupActivity : Activity() {
         hero()
         section("The basics").apply { tips(BASICS) }
         report()
+        milestones()
 
         section("Privacy").apply {
             toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
+            toggle("Scrambled PIN pad", "PIN fields show the digits in a new order each time", { prefs.scramblePin }) { prefs.scramblePin = it }
             toggle("Screen-capture shield", "Recordings and screenshots see a black box", { prefs.shield }) { prefs.shield = it }
             toggle("Writing-style scrubber", "Evens out contractions, spellings, \"!!!\" and \"sooo\"", { prefs.scrub }) { prefs.scrub = it }
             toggle("Clean links", "Strips tracking tags like utm_ and fbclid from links you type or copy", { prefs.cleanLinks }) { prefs.cleanLinks = it }
@@ -120,6 +122,7 @@ class SetupActivity : Activity() {
             choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
             slider()
             toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
+            toggle("Split keys", "In landscape and on tablets, a gap for two thumbs", { prefs.splitKeys }) { prefs.splitKeys = it }
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
             toggle("Key sounds", "The phone's own key click", { prefs.sounds }) { prefs.sounds = it }
@@ -246,6 +249,27 @@ class SetupActivity : Activity() {
     }
 
     /** Which letters you press most (colour) and how often you delete one straight away (%). Counts only. */
+    /** Small offline milestones, from the all-time counters above. */
+    private fun milestones() {
+        val list = listOf(
+            Triple("keys", 100, "100 keystrokes hidden"), Triple("secrets", 1, "First secret stopped"),
+            Triple("sealed", 1, "First sealed message"), Triple("wipes", 1, "First clipboard wipe"),
+            Triple("links", 10, "10 links cleaned"), Triple("ai", 10, "10 answers from on-device AI"),
+            Triple("keys", 10_000, "10,000 keystrokes hidden"), Triple("keys", 100_000, "100,000 keystrokes hidden"),
+        )
+        val got = list.count { (k, goal) -> prefs.stat("all", k) >= goal }
+        val c = section("Milestones · $got of ${list.size}")
+        for ((k, goal, name) in list) {
+            val n = prefs.stat("all", k)
+            c.item {
+                addView(label(if (n >= goal) "✓" else "○", 18f, if (n >= goal) ACCENT else DIM, bold = true).apply { gravity = Gravity.CENTER },
+                    LinearLayout.LayoutParams(dp(28), -2).apply { marginEnd = dp(14) })
+                addView(label(name, 15f, if (n >= goal) INK else DIM), LinearLayout.LayoutParams(0, -2, 1f))
+                if (n < goal) addView(label("%,d / %,d".format(n, goal), 13f, DIM))
+            }
+        }
+    }
+
     private fun heatmap() {
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         val stats = rows.joinToString("").associateWith { prefs.keyStat(it) }
@@ -274,7 +298,7 @@ class SetupActivity : Activity() {
     private fun shortcuts() {
         val c = section("Text shortcuts")
         val all = Shortcuts.load(this)
-        c.addView(label("Type ; and a name, like ;addr, and press space to insert the saved text. Encrypted on this phone.", 14f, DIM).apply {
+        c.addView(label("Type ; and a name, like ;addr, and press space to insert the saved text. Add blanks like {time} and the keyboard asks for them. Encrypted on this phone.", 14f, DIM).apply {
             setPadding(dp(18), dp(16), dp(18), dp(8))
         })
         for ((k, v) in all.toSortedMap()) c.item({ editShortcut(k, v) }) {
@@ -321,34 +345,59 @@ class SetupActivity : Activity() {
     // ---- on-device AI ----
 
     private var copying = false
+    @Volatile private var copyPct = -1                  // model copy progress, or -1 while the size is unknown
+    private var copyBar: android.widget.ProgressBar? = null
 
     private fun ai() {
         val c = section("On-device AI")
         val f = Llm.file(this)
         c.addView(label(
-            if (copying) "Copying the model… keep this screen open."
+            if (copying) "Copying the model… keep this screen open. It takes a minute or two."
             else if (f.length() > 0) "Model ready (${f.length() / 1_000_000} MB). In the keyboard, ✎ → ✨ fixes or rewrites " +
                 "your text, and 💬 suggests replies to a message you copied. It runs on this phone: no internet, nothing is sent."
             else "Fix grammar, rewrite and suggest replies with a small language model that runs on this phone, " +
                 "without internet. Download a .gguf model once (Qwen3.5-2B Q4_0, 1.2 GB, works best; Qwen3.5-0.8B Q4_0, 507 MB, " +
                 "for smaller phones), then load it here.",
             14f, DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
-        if (copying) return
+        if (copying) {
+            // How far the copy is; it spins until the size is known.
+            copyBar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; isIndeterminate = copyPct < 0; progress = copyPct.coerceAtLeast(0)
+                progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+                indeterminateTintList = progressTintList
+            }
+            c.addView(copyBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(18), 0, dp(18), dp(18)) })
+            return
+        }
         c.item({
             asking = true  // the file picker must not re-lock this screen
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2)
         }) { addView(label(if (f.length() > 0) "Replace model…" else "+  Load model file…", 16f, ACCENT)) }
-        if (f.length() > 0) c.item({ Llm.free(); f.delete(); build() }) { addView(label("Remove model", 16f, DIM)) }
+        if (f.length() == 0L) return
+        c.toggle("Fix as you type", "After each sentence, the AI's corrected version waits in the strip. Uses more battery",
+            { prefs.fixAsType }) { prefs.fixAsType = it }
+        c.item({ Llm.free(); f.delete(); build() }) { addView(label("Remove model", 16f, DIM)) }
     }
 
     /** Copies the picked file into private storage. The picker grants access to that one file: no permission needed. */
     private fun importModel(uri: android.net.Uri) {
-        copying = true; build()
+        val total = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        }.getOrNull() ?: 0L
+        copying = true; copyPct = -1; build()
         Thread {
             val tmp = java.io.File(noBackupFilesDir, "model.part")
             val ok = runCatching {
-                contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 20) } }
+                contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { o ->
+                    val buf = ByteArray(1 shl 20); var done = 0L
+                    while (true) {
+                        val n = i.read(buf); if (n < 0) break
+                        o.write(buf, 0, n); done += n
+                        val p = if (total > 0) (done * 100 / total).toInt() else -1
+                        if (p != copyPct) { copyPct = p; runOnUiThread { copyBar?.apply { isIndeterminate = p < 0; progress = p.coerceAtLeast(0) } } }
+                    }
+                } }
                 val magic = tmp.inputStream().use { String(it.readNBytes(4)) }
                 require(magic == "GGUF")
                 Llm.free()
@@ -583,6 +632,9 @@ class SetupActivity : Activity() {
         )
 
         val TIPS = listOf(
+            "✨" to "Ask the AI something you'll want again? Tap ☆ Save prompt and it becomes a button in the AI tab.",
+            "💬" to "Copy a confusing message, then pencil → AI → Explain for what it means in plain words.",
+            "🕶" to "Picked Incognito? Tap 10 min or 1 hour to make it every app's mode for a while.",
             "👻" to "Triple-tap the ghost to hide the keyboard and wipe the clipboard at once.",
             "〰" to "Swipe across letters to type a word. Backspace removes the whole word.",
             "↩" to "Backspace right after an autocorrect undoes it.",

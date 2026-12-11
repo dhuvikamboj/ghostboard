@@ -32,4 +32,14 @@ class FunTest {
         assertEquals("☕", EmojiWords.forWord("chai"))
         assertEquals(null, EmojiWords.forWord("the"))
     }
+
+    @Test fun moreStyles() {
+        assertEquals("ｈｉ！\u3000２", Silly.wide("hi! 2"))
+        assertEquals("ⓗⓘ ⒽⒾ ⓪①⑨", Silly.bubble("hi HI 019"))
+        assertEquals("ᵗⁱⁿʸ q²", Silly.tiny("Tiny q2"))
+        assertEquals("🅾🅺!", Silly.blocks("ok!"))
+        val g = Silly.glitch("ab c")
+        assertEquals(g, Silly.glitch("ab c"))  // same text, same glitch
+        assertEquals("ab c", g.filter { it.code !in 0x0300..0x036F })
+    }
 }

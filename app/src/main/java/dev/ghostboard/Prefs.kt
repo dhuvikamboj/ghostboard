@@ -13,6 +13,15 @@ class Prefs(private val ctx: Context) {
     var layout: String get() = p.getString("layout", "qwerty")!!; set(v) = p.edit().putString("layout", v).apply()
     var haptics: Boolean get() = p.getBoolean("haptics", true); set(v) = p.edit().putBoolean("haptics", v).apply()
     var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
+    var scramblePin: Boolean get() = p.getBoolean("scramblePin", true); set(v) = p.edit().putBoolean("scramblePin", v).apply()
+    var splitKeys: Boolean get() = p.getBoolean("splitKeys", true); set(v) = p.edit().putBoolean("splitKeys", v).apply()
+    var fixAsType: Boolean get() = p.getBoolean("fixAsType", false); set(v) = p.edit().putBoolean("fixAsType", v).apply()
+    /** Incognito everywhere until this time (ms), or 0. */
+    var incogUntil: Long get() = p.getLong("incogUntil", 0); set(v) = p.edit().putLong("incogUntil", v).apply()
+    /** Your saved Ask instructions, shown as buttons in the AI tab. */
+    var askSaved: List<String>
+        get() = p.getString("askSaved", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("askSaved", v.joinToString("\n")).apply()
     var ghostDefault: Boolean get() = p.getBoolean("ghostDefault", true); set(v) = p.edit().putBoolean("ghostDefault", v).apply()
     var clipSeconds: Int get() = p.getInt("clipSeconds", 60); set(v) = p.edit().putInt("clipSeconds", v).apply()
     var seenTools: Boolean get() = p.getBoolean("seenTools", false); set(v) = p.edit().putBoolean("seenTools", v).apply()
@@ -109,7 +118,7 @@ class Prefs(private val ctx: Context) {
             "pink" to (0xFFFF8FB8.toInt() to 0xFFC2185B.toInt()), "orange" to (0xFFFFB870.toInt() to 0xFFD9650B.toInt()),
             "purple" to (0xFFC9A4FF.toInt() to 0xFF7A3FD1.toInt()),
         )
-        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden", "tkeys", "tdels", "tds")
+        val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden", "tkeys", "tdels", "tds", "sealed", "ai")
 
         private val BROWSERS_SOCIAL = setOf(
             "com.android.chrome", "org.mozilla.firefox", "com.brave.browser", "com.microsoft.emmx",

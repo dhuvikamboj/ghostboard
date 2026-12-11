@@ -2,6 +2,7 @@
 // No network code is linked in; the app still has no INTERNET permission.
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "llama.h"
@@ -9,6 +10,8 @@
 static llama_model *g_model = nullptr;
 static llama_context *g_ctx = nullptr;
 static std::atomic<bool> g_stop{false};
+static std::mutex g_mu;
+static std::string g_partial;  // the answer so far, for the live preview
 
 static void unload() {
     if (g_ctx) llama_free(g_ctx);
@@ -41,6 +44,7 @@ bool ghost_load(const char *path, int threads) {
 bool ghost_generate(const std::string &prompt, const std::string &grammar, int maxTokens, float temp, std::string &out) {
     if (!g_ctx) return false;
     g_stop = false;
+    { std::lock_guard<std::mutex> l(g_mu); g_partial.clear(); }
     const llama_vocab *vocab = llama_model_get_vocab(g_model);
 
     int n = -llama_tokenize(vocab, prompt.data(), prompt.size(), nullptr, 0, true, true);
@@ -86,7 +90,7 @@ bool ghost_generate(const std::string &prompt, const std::string &grammar, int m
         if (llama_vocab_is_eog(vocab, t)) break;
         char buf[256];
         int b = llama_token_to_piece(vocab, t, buf, sizeof buf, 0, false);
-        if (b > 0) out.append(buf, b);
+        if (b > 0) { out.append(buf, b); std::lock_guard<std::mutex> l(g_mu); g_partial = out; }
         llama_batch_ext_clear(batch);
         int idx = llama_batch_ext_add_token(batch, 0, t);
         llama_batch_ext_set_pos(batch, idx, &pos);
@@ -100,6 +104,7 @@ bool ghost_generate(const std::string &prompt, const std::string &grammar, int m
 }
 
 void ghost_stop() { g_stop = true; }
+std::string ghost_partial() { std::lock_guard<std::mutex> l(g_mu); return g_partial; }
 void ghost_free() { unload(); }
 
 #ifndef GHOST_NO_JNI
@@ -131,6 +136,14 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_dev_ghostboard_Llm_nativeGenerate(JNIEnv *env, jobject, jbyteArray prompt, jbyteArray grammar, jint maxTokens, jfloat temp) {
     std::string out;
     if (!ghost_generate(bytes(env, prompt), bytes(env, grammar), maxTokens, temp, out)) return nullptr;
+    jbyteArray r = env->NewByteArray(out.size());
+    env->SetByteArrayRegion(r, 0, out.size(), reinterpret_cast<const jbyte *>(out.data()));
+    return r;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_ghostboard_Llm_nativePartial(JNIEnv *env, jobject) {
+    std::string out = ghost_partial();
     jbyteArray r = env->NewByteArray(out.size());
     env->SetByteArrayRegion(r, 0, out.size(), reinterpret_cast<const jbyte *>(out.data()));
     return r;

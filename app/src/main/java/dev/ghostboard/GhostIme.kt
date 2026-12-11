@@ -32,6 +32,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.HorizontalScrollView
+import android.widget.ProgressBar
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -100,6 +101,16 @@ class GhostIme : InputMethodService() {
     private val lexes = HashMap<String, Lexicon>()   // loaded languages; lex is the one in use
     private var picked: MutableSet<Clip>? = null   // clips ticked for 💬, while the picker is open
     private var choices: List<String>? = null    // AI answers, shown in place of the keys; tap one to use it
+    private var pin: List<String>? = null          // a PIN field's digits, shuffled each time it opens
+    private var fixOffer: Pair<String, String>? = null  // fix as you type: (the sentence as typed, the AI's version)
+    @Volatile private var fixBusy = false
+    private var aiRunning = false
+    /** Key height in dp: your setting, but short enough in landscape for the whole keyboard to fit. */
+    private val keyH: Int get() = resources.displayMetrics.let { m ->
+        if (m.widthPixels > m.heightPixels) minOf(prefs.keyHeight, (m.heightPixels / m.density * 0.11f).toInt()) else prefs.keyHeight
+    }
+    private var jobs = 0                           // slow jobs running (sealing, opening…): the strip spins while > 0
+    private var lastAsk: String? = null            // the Ask instruction behind the answers on screen, for ☆ Save
     private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
     private var reading: String? = null         // an opened secret message, shown in place of the keys
     private var pasteAsk: String? = null        // clipboard preview (secrets masked) waiting for Paste
@@ -310,6 +321,7 @@ class GhostIme : InputMethodService() {
         ghost = mode != Prefs.LIVE
         incognito = mode == Prefs.INCOGNITO
         // Private browser tabs (and any app that asks) get incognito: ghost, no learning, no clipboard history.
+        if (System.currentTimeMillis() < prefs.incogUntil) { incognito = true; ghost = true }  // timed incognito, every app
         privateTab = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         if (privateTab) { incognito = true; ghost = true }
         noLearn = sensitive || incognito
@@ -318,6 +330,9 @@ class GhostIme : InputMethodService() {
             v != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
             v != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+        pin = if (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD && prefs.scramblePin)
+            "0123456789".map { it.toString() }.shuffled(java.security.SecureRandom()) else null
+        fixOffer = null
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
         ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null; picked = null
@@ -452,7 +467,14 @@ class GhostIme : InputMethodService() {
         val typed = word.toString()
         // ";addr" -> your saved text. Never corrected, learned or held by the guard: it's yours.
         val snip = if (typed.length > 1 && typed[0] == ';') typed.substring(1).lowercase().let { shortcuts[it] ?: builtin(it) } else null
-        if (snip != null) { skip = null; commitWord(typed, "", snip, sep, false); then(); return }
+        if (snip != null) {
+            skip = null
+            val blanks = Prompt.blanks(snip)
+            if (blanks.isEmpty()) { commitWord(typed, "", snip, sep, false); then(); return }
+            send("")  // drops ";meet" (in live mode it's in the app as composing text)
+            fillBlanks(snip, blanks, sep)
+            return
+        }
         val core = typed.trimEnd { !it.wordChar() }
         val tail = typed.substring(core.length)
         val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
@@ -483,6 +505,14 @@ class GhostIme : InputMethodService() {
         then()
     }
 
+    /** A shortcut with {blanks}: asks for each one in the strip, then types the filled-in text. */
+    private fun fillBlanks(t: String, left: List<String>, sep: String) {
+        if (left.isEmpty()) { send(t + sep); autoShift(); return }
+        askFor(left[0].replaceFirstChar { it.uppercase() } + "? ⏎", hidden = false) { v ->
+            fillBlanks(t.replace("{${left[0]}}", v), left.drop(1), sep)
+        }
+    }
+
     private fun commitWord(typed: String, final: String, w: String, sep: String, corrected: Boolean) {
         if (final.isNotEmpty()) {
             if (!noLearn) lex?.learn(prev, final)
@@ -491,6 +521,7 @@ class GhostIme : InputMethodService() {
         }
         if (corrected) prefs.count("corrected")
         send(w + sep)
+        if (final.isNotEmpty() && w.trimEnd().lastOrNull()?.let { it in ".!?" } == true) offerFix()
         undo = if (corrected) typed to (w + sep) else null
         autoShift()
     }
@@ -646,6 +677,7 @@ class GhostIme : InputMethodService() {
 
     /** Short status for the idle strip. */
     private fun modeShort() = when {
+        incognito && prefs.incogUntil > System.currentTimeMillis() -> "incognito until " + clock(prefs.incogUntil)
         incognito -> if (privateTab) "private tab: learning nothing" else "learning nothing"
         ghost -> "typing hidden"
         else -> "normal typing"
@@ -664,14 +696,29 @@ class GhostIme : InputMethodService() {
         drawStrip()
     }
 
+    /** Incognito in every app for [min] minutes; this app goes back to the mode it had. */
+    private fun timedIncognito(min: Int, pkg: String?, before: String?) {
+        pkg?.let { prefs.setAppMode(it, before) }
+        // ponytail: checked when a field opens, so a field open at the end stays incognito until you leave it.
+        prefs.incogUntil = System.currentTimeMillis() + min * 60_000L
+        stripActs = null
+        say("Incognito everywhere until " + clock(prefs.incogUntil))
+    }
+
+    private fun clock(ms: Long) = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(ms))
+
     /** Sets and remembers [mode] for the app you're typing in (or just for now, if Android doesn't say which app). */
     private fun setMode(mode: String) {
-        currentInputEditorInfo?.packageName?.let { prefs.setAppMode(it, mode) }
+        val pkg = currentInputEditorInfo?.packageName
+        val before = pkg?.let { prefs.appModes()[it] }
+        pkg?.let { prefs.setAppMode(it, mode) }
+        prefs.incogUntil = 0
         ghost = mode != Prefs.LIVE
         incognito = mode == Prefs.INCOGNITO
         noLearn = sensitive || incognito
-        stripActs = null
-        flash = modeSays()  // remembered per app, as the settings screen's basics say
+        stripActs = if (mode != Prefs.INCOGNITO) null
+            else listOf("10 min" to { timedIncognito(10, pkg, before) }, "1 hour" to { timedIncognito(60, pkg, before) })
+        flash = if (mode == Prefs.INCOGNITO) "Incognito for…" else modeSays()  // remembered per app, as the basics say
         tick(strip)
         drawStrip()
     }
@@ -712,6 +759,7 @@ class GhostIme : InputMethodService() {
         if (clearing) clip.clearPrimaryClip()
         clips.clear(); prefs.recentEmoji = emptyList()
         Shortcuts.save(this, emptyMap()); shortcuts = emptyMap()
+        prefs.askSaved = emptyList(); fixOffer = null
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
@@ -775,15 +823,19 @@ class GhostIme : InputMethodService() {
         if (choices != null) { renderChoices(); drawStrip(); return }
         if (picked != null) { renderPicker(); drawStrip(); return }
         if (tools) { renderTools(); drawStrip(); return }
-        val kh = prefs.keyHeight
+        if (pin != null && symbols) { renderPin(); drawStrip(); return }
+        val kh = keyH
         if (prefs.numberRow && !symbols) keys.addView(row().apply {
             for (d in "1234567890") addView(key(d.toString(), h = kh * 4 / 5) { type(d.toString()) })
         })
+        val split = prefs.splitKeys && resources.configuration.screenWidthDp >= 600  // landscape phones, tablets
         for ((i, line) in (if (symbols) SYMS else rows()).withIndex()) {
             val r = row()
             if (i == 1 && !symbols && line.length == 9) r.setPadding(dp(18), 0, dp(18), 0)
             if (indic && !symbols && i < 2) r.setPadding(0, 0, 0, 0)
-            for (ch in line) {
+            val gap = if (split && line.length > 6) (line.length + 1) / 2 else -1
+            for ((j, ch) in line.withIndex()) {
+                if (j == gap) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 2f))  // a gap between the thumbs' halves
                 val s = ch.toString()
                 r.addView(when (s) {
                     "⇧" -> key(if (capsLock) "⇪" else if (shift) "⬆" else "⇧", 1.5f, special = true,
@@ -850,13 +902,15 @@ class GhostIme : InputMethodService() {
                     m.groupValues[1].toLong() * when (m.groupValues[2]) { "h" -> 3600L; "d" -> 86_400L; else -> 604_800L }
                 } ?: 0L
                 val expires = if (secs > 0) System.currentTimeMillis() / 1000 + secs else 0L
-                say("Sealing…")
+                jobs++; say("Sealing…")
                 Thread {
                     val box = Seal.seal(msg, pw, expires)
                     h.post {
+                        jobs--
                         val ic = currentInputConnection ?: return@post
                         if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: msg.length)
                         ic.commitText(box, 1)
+                        prefs.count("sealed")
                         say(if (expires > 0) "Sealed until ${whenText(expires)}. Share the passphrase some other way."
                             else "Sealed. Share the passphrase some other way.")
                     }
@@ -882,10 +936,11 @@ class GhostIme : InputMethodService() {
         val exp = Seal.expiry(box)
         if (exp > 0 && System.currentTimeMillis() / 1000 >= exp) return say("This message expired ${whenText(exp)}. Ghostboard won't open it.")
         askFor("Passphrase to open, then ⏎") { pw ->
-            say("Opening…")
+            jobs++; say("Opening…")
             Thread {
                 val text = Seal.open(box, pw)
                 h.post {
+                    jobs--
                     if (text == null) say("Wrong passphrase, or the message was changed.")
                     else {
                         flash = null
@@ -906,10 +961,11 @@ class GhostIme : InputMethodService() {
         askFor("Secret to hide, then ⏎", hidden = false) { secret ->
             if (secret.isBlank()) return@askFor say("Nothing hidden: the secret was empty.")
             askFor("Passphrase to lock it (⏎ for none)") { pw ->
-                say("Hiding…")
+                jobs++; say("Hiding…")
                 Thread {
                     val payload = if (pw.isEmpty()) secret else Seal.seal(secret, pw)
                     h.post {
+                        jobs--
                         val ic = currentInputConnection ?: return@post
                         if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: cover.length)
                         ic.commitText(Ink.hide(cover, payload), 1)
@@ -928,9 +984,9 @@ class GhostIme : InputMethodService() {
                 text = reading; setTextColor(c.ink); textSize = 17f; setTextIsSelectable(false)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
             })
-        }, LinearLayout.LayoutParams(-1, dp(3 * (prefs.keyHeight + 8))))
+        }, LinearLayout.LayoutParams(-1, dp(3 * (keyH + 8))))
         keys.addView(row().apply {
-            addView(key("Done", special = true, h = prefs.keyHeight) { reading = null; render(); autoShift() })
+            addView(key("Done", special = true, h = keyH) { reading = null; render(); autoShift() })
         })
     }
 
@@ -941,7 +997,7 @@ class GhostIme : InputMethodService() {
 
     /** Private notes: tap one to insert it. Writing one happens in the keyboard, so no app sees the draft. */
     private fun renderNotes() {
-        val kh = prefs.keyHeight
+        val kh = keyH
         val notes = Notes.load(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (notes.isEmpty()) list.addView(TextView(this).apply {
@@ -979,13 +1035,26 @@ class GhostIme : InputMethodService() {
 
     @Volatile private var aiNote: String? = null  // shown above the AI's answers, e.g. the tone verdict
 
-    private fun runAi(busy: String, show: (List<String>) -> Unit = { choices = it }, work: () -> List<String>?) {
+    private fun runAi(busy: String, asked: String? = null, show: (List<String>) -> Unit = { choices = it }, work: () -> List<String>?) {
         if (!Llm.installed(this)) return say("Load an AI model in Ghostboard's settings first.")
         aiNote = null
+        lastAsk = asked
+        aiRunning = true
+        stripActs = listOf("Stop" to { Llm.stop() })  // keeps what's written so far
         say(busy)
+        // Live preview: the answer shows in the strip as it's written.
+        h.postDelayed(object : Runnable {
+            override fun run() {
+                if (!aiRunning) return
+                Llm.partial().takeIf { it.isNotEmpty() }?.let { flash = it.replace('\n', ' '); drawStrip() }
+                h.postDelayed(this, 150)
+            }
+        }, 300)
         Thread {
             val out = runCatching(work).getOrNull()
             h.post {
+                aiRunning = false; stripActs = null
+                if (!out.isNullOrEmpty()) prefs.count("ai")
                 val note = aiNote
                 when {
                     out == null && note != null -> { choiceRange = null; say(note) }
@@ -1013,7 +1082,7 @@ class GhostIme : InputMethodService() {
      * Free mode: you tell the AI what to do. With text selected (or in the field) it works on that; with an empty
      * field the instruction is the request ("a birthday wish for my sister") and the answer goes in at the cursor.
      */
-    private fun askAi() {
+    private fun askAi(preset: String? = null) {
         if (sensitive) return say("The AI doesn't read password or number fields.")
         val et = fieldText()
         val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
@@ -1027,14 +1096,48 @@ class GhostIme : InputMethodService() {
         }
         val prompt = if (text.isBlank()) "What should the AI write? ⏎" else if (sel.isEmpty()) "What should the AI do to your message? ⏎"
             else "What should the AI do to the selection? ⏎"
-        askFor(prompt, hidden = false) { instruction ->
-            if (instruction.isBlank()) return@askFor say("Nothing asked.")
+        fun go(instruction: String) {
+            if (instruction.isBlank()) return say("Nothing asked.")
             choiceRange = range
             val (task, req) = Prompt.free(instruction, text.isNotBlank())
-            runAi("Thinking, on this phone…") {
+            runAi("Thinking…", asked = instruction) {
                 Llm.chat(this, task, req ?: text, maxTokens = 300, raw = req != null, grammar = if (req == null) Prompt.lineFor(text) else "")?.let(::listOf)
             }
         }
+        if (preset != null) go(preset) else askFor(prompt, hidden = false) { go(it) }
+    }
+
+    /** Fix as you type: after a sentence ends, the AI's corrected version waits in the strip. Off by default. */
+    private fun offerFix() {
+        if (fixBusy || aiRunning || !prefs.fixAsType || sensitive || !auto || !Llm.installed(this)) return
+        h.postDelayed({
+            // After ghost mode's delay, so the sentence is in the app.
+            val s = Prompt.lastSentence(currentInputConnection?.getTextBeforeCursor(600, 0)?.toString() ?: return@postDelayed)
+            if (s.split(' ').size < 3 || fixBusy || aiRunning) return@postDelayed
+            fixBusy = true; drawStrip()
+            Thread {
+                val f = runCatching { Llm.chat(this, Prompt.REWRITE.values.first(), s, maxTokens = 120, grammar = Prompt.LINE) }.getOrNull()
+                h.post { fixBusy = false; if (!f.isNullOrBlank() && f.trim() != s) fixOffer = s to f.trim(); drawStrip() }
+            }.start()
+        }, 400)
+    }
+
+    private fun applyFix() {
+        val (orig, fixed) = fixOffer ?: return
+        fixOffer = null
+        flushNow()
+        val et = fieldText()
+        val i = et?.text?.toString()?.lastIndexOf(orig) ?: -1
+        val ic = currentInputConnection
+        if (et == null || ic == null || i < 0) return say("That sentence changed, so the fix was skipped.")
+        val start = et.startOffset + i
+        val cur = et.startOffset + et.selectionEnd
+        ic.beginBatchEdit()
+        ic.setSelection(start, start + orig.length)
+        ic.commitText(fixed, 1)
+        if (cur >= start + orig.length) (cur + fixed.length - orig.length).let { ic.setSelection(it, it) }
+        ic.endBatchEdit()
+        drawStrip()
     }
 
     /** Continue writing: one or two more sentences at the cursor, shown as a choice first. */
@@ -1045,16 +1148,20 @@ class GhostIme : InputMethodService() {
         val et = fieldText()
         choiceRange = et?.let { (it.startOffset + it.selectionEnd).let { c -> c until c } }
         val gap = if (text.last().isWhitespace()) "" else " "
-        runAi("Writing, on this phone…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90, grammar = Prompt.LINE)?.let { listOf(gap + it) } }
+        runAi("Writing…") { Llm.chat(this, Prompt.CONTINUE, text, maxTokens = 90, grammar = Prompt.LINE)?.let { listOf(gap + it) } }
     }
 
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
-    private fun summarize() {
+    private fun summarize() = readCopied("TL;DR", Prompt.SUMMARY)
+    private fun explain() = readCopied("What it means", Prompt.EXPLAIN)
+
+    /** Reads what you copied to the AI and shows its answer in the keyboard only. */
+    private fun readCopied(title: String, task: String) {
         val copied = clips.firstOrNull()?.text
             ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-        if (copied.isNullOrBlank()) return say("Copy a long message or article first, then tap 📄.")
-        runAi("Reading, on this phone…", show = { reading = "TL;DR\n\n" + it[0] }) {
-            Llm.chat(this, Prompt.SUMMARY, copied.take(4000), maxTokens = 160, grammar = Prompt.LINE)?.let(::listOf)
+        if (copied.isNullOrBlank()) return say("Copy a message first, then tap this again.")
+        runAi("Reading…", show = { reading = "$title\n\n" + it[0] }) {
+            Llm.chat(this, task, copied.take(4000), maxTokens = 160, grammar = Prompt.LINE)?.let(::listOf)
         }
     }
 
@@ -1067,7 +1174,7 @@ class GhostIme : InputMethodService() {
 
     private fun rewrite(system: String) {
         val text = target() ?: return
-        runAi("Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400), grammar = Prompt.lineFor(text))?.let(::listOf) }
+        runAi("Thinking…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400), grammar = Prompt.lineFor(text))?.let(::listOf) }
     }
 
     /** 💬: with several copies in the history, tick the messages to answer first; with one, go straight on. */
@@ -1083,7 +1190,7 @@ class GhostIme : InputMethodService() {
     /** Asks what you want to say (optional), then drafts. With nothing to say and one message: 3 quick replies. */
     private fun draftReply(msgs: List<String>) = askFor("What do you want to say? (optional) ⏎", hidden = false) { notes ->
         choiceRange = null
-        runAi("Thinking, on this phone…") {
+        runAi("Thinking…") {
             if (notes.isBlank() && msgs.size == 1)
                 Llm.chat(this, Prompt.REPLIES, msgs[0].take(1000), temp = 0.5f, grammar = Prompt.THREE_LINES)?.let(Prompt::replies)
             else {
@@ -1095,7 +1202,7 @@ class GhostIme : InputMethodService() {
 
     /** Copied messages, oldest first, to tick. Only the in-memory history: nothing is read from the chat itself. */
     private fun renderPicker() {
-        val kh = prefs.keyHeight
+        val kh = keyH
         val sel = picked ?: return
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (cl in clips.reversed()) list.addView(TextView(this).apply {
@@ -1120,7 +1227,7 @@ class GhostIme : InputMethodService() {
 
     /** AI answers stay in the keyboard until you tap one, so the app never sees a version you didn't pick. */
     private fun renderChoices() {
-        val kh = prefs.keyHeight
+        val kh = keyH
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (t in choices.orEmpty()) list.addView(TextView(this).apply {
             text = t; setTextColor(c.ink); textSize = 15f
@@ -1136,6 +1243,12 @@ class GhostIme : InputMethodService() {
         keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
         keys.addView(row().apply {
             addView(key("Cancel", special = true, h = kh) { choices = null; choiceRange = null; flash = null; render(); autoShift() })
+            lastAsk?.takeIf { it !in prefs.askSaved }?.let { a ->
+                addView(key("☆ Save prompt", special = true, h = kh) {
+                    prefs.askSaved = (prefs.askSaved + a).takeLast(4); lastAsk = null
+                    flash = "Saved as a button in the AI tab"; render()
+                })
+            }
         })
     }
 
@@ -1213,7 +1326,7 @@ class GhostIme : InputMethodService() {
     }
 
     private fun renderTools() {
-        val kh = prefs.keyHeight
+        val kh = keyH
         fun act(f: () -> Unit) { flushNow(); undo = null; endSwipe(); prev = null; stripActs = null; f() }
         fun menu(id: Int) = act { currentInputConnection?.performContextMenuAction(id) }
         fun press(code: Int, meta: Int = 0) = act {
@@ -1230,7 +1343,7 @@ class GhostIme : InputMethodService() {
         // A tile: an icon (when there is one) over a word. [desc] is the longer TalkBack description.
         fun tile(icon: String?, name: String, desc: String, on: () -> Unit) = key(name, special = true, desc = desc) { act(on) }
             .apply { textSize = 13f; if (icon != null) Icons.top(this, icon); (layoutParams as LinearLayout.LayoutParams).height = -1 }
-        fun tiles(vararg t: TextView) = t.toList().chunked(4).forEach { r ->
+        fun tiles(vararg t: TextView) = t.toList().chunked(if (t.size > 8) 5 else 4).forEach { r ->
             stretch(row().apply { r.forEach(::addView) })
         }
 
@@ -1251,7 +1364,16 @@ class GhostIme : InputMethodService() {
                     tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
                     tile("📄", "Summary", "Summarize the text you copied") { summarize() },
+                    tile(null, "Explain", "Explain the message you copied in plain words") { explain() },
                 )
+                // Your saved Ask instructions. Long-press one to remove it.
+                prefs.askSaved.takeIf { it.isNotEmpty() }?.let { saved ->
+                    stretch(row().apply {
+                        for (p in saved) addView(key("★ " + p.take(22), special = true, desc = "Ask: $p. Long-press to remove",
+                            longPress = { prefs.askSaved = prefs.askSaved - p; render() }) { tools = false; askAi(p) }
+                            .apply { textSize = 12f; maxLines = 2 })
+                    })
+                }
             }
             1 -> tiles(
                 tile("🔒", "Seal", "Encrypt this message with a passphrase") { seal() },
@@ -1335,6 +1457,18 @@ class GhostIme : InputMethodService() {
         addView(key("⏎", 1.5f, fill = c.accent, h = kh, desc = "Enter") { enter() })
     }
 
+    /** PIN fields: the digits in a new random order each time, so smudges and onlookers don't give the PIN away. */
+    private fun renderPin() {
+        val kh = keyH
+        val d = pin ?: return
+        for (r in 0 until 3) keys.addView(row().apply { for (k in d.subList(r * 3, r * 3 + 3)) addView(key(k, h = kh) { type(k) }) })
+        keys.addView(row().apply {
+            addView(key("⌫", special = true, desc = "Delete", repeat = true, h = kh) {})
+            addView(key(d[9], h = kh) { type(d[9]) })
+            addView(key("⏎", fill = c.accent, h = kh, desc = "Enter") { enter() })
+        })
+    }
+
     private fun shiftTap() {
         when {
             capsLock -> { capsLock = false; shift = false }
@@ -1383,7 +1517,7 @@ class GhostIme : InputMethodService() {
     }
 
     private fun renderEmoji() {
-        val kh = prefs.keyHeight
+        val kh = keyH
         val recent = prefs.recentEmoji
         val groups = (if (recent.isNotEmpty()) listOf("🕘" to recent) else emptyList()) + Emoji.GROUPS
         emojiTab = emojiTab.coerceIn(0, groups.size - 1)
@@ -1471,11 +1605,17 @@ class GhostIme : InputMethodService() {
             }
             setOnLongClickListener { showModes(); true }
         })
+        // Something slow is running (the AI, sealing, opening…): a small spinner says so.
+        if (aiRunning || fixBusy || jobs > 0) strip.addView(ProgressBar(this).apply {
+            isIndeterminate = true; indeterminateTintList = ColorStateList.valueOf(c.accent)
+            contentDescription = "Working"
+        }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
         val msg = flash
         val text = when {
             word.isNotEmpty() -> if (blur && ghost) "•".repeat(word.length) else word.toString()
             msg != null -> msg
             tools -> toolHint()
+            fixOffer != null -> "Fix:"
             !prefs.seenTools -> TOOLS_HINT
             else -> modeShort()
         }
@@ -1490,7 +1630,7 @@ class GhostIme : InputMethodService() {
             accents.isNotEmpty() -> accents.forEach { a -> box.addView(chip(a) { type(a) }) }
             stripActs != null -> {
                 stripActs!!.forEach { (t, f) -> box.addView(chip(t) { f() }) }
-                box.addView(chip("") { stripActs = null; drawStrip() }.apply { Icons.show(this, "✕", 20); contentDescription = "Close" })
+                if (!aiRunning) box.addView(chip("") { stripActs = null; drawStrip() }.apply { Icons.show(this, "✕", 20); contentDescription = "Close" })
             }
             clipsOpen -> {
                 pins.forEach { p -> box.addView(chip(Guard.mask(p).replace('\n', ' ').take(24)) { clipsOpen = false; insert(p) }.apply {
@@ -1503,6 +1643,10 @@ class GhostIme : InputMethodService() {
             }
             msg != null && word.isEmpty() -> {}
             tools && word.isEmpty() -> {}  // the strip shows what the open tab does instead of suggestions
+            fixOffer != null && word.isEmpty() -> {
+                box.addView(chip(fixOffer!!.second.take(60)) { applyFix() })
+                box.addView(chip("") { fixOffer = null; drawStrip() }.apply { Icons.show(this, "✕", 20); contentDescription = "Dismiss the fix" })
+            }
             blur && ghost && word.isNotEmpty() && !word.startsWith(";") -> {}  // suggestions would give the word away
             else -> {
                 val alts = word.isEmpty() && swipeAlts.isNotEmpty()
@@ -1532,7 +1676,7 @@ class GhostIme : InputMethodService() {
 
     private fun key(
         text: String, weight: Float = 1f, special: Boolean = false, fill: Int? = null, desc: String? = null,
-        repeat: Boolean = false, h: Int = prefs.keyHeight, longPress: (() -> Unit)? = null, on: () -> Unit,
+        repeat: Boolean = false, h: Int = keyH, longPress: (() -> Unit)? = null, on: () -> Unit,
     ) = TextView(this).apply {
         this.text = text
         contentDescription = desc
