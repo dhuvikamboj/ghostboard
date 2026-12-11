@@ -73,6 +73,7 @@ class SetupActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         asking = false
+        if (requestCode == 2) return data?.data.let { if (resultCode == RESULT_OK && it != null) importModel(it) }
         if (resultCode == RESULT_OK) unlocked = true else finish()
     }
 
@@ -131,6 +132,7 @@ class SetupActivity : Activity() {
             }
         }
 
+        ai()
         shortcuts()
         notes()
         apps()
@@ -277,6 +279,49 @@ class SetupActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    // ---- on-device AI ----
+
+    private var copying = false
+
+    private fun ai() {
+        val c = section("On-device AI")
+        val f = Llm.file(this)
+        c.addView(label(
+            if (copying) "Copying the model… keep this screen open."
+            else if (f.length() > 0) "Model ready (${f.length() / 1_000_000} MB). In the keyboard, ✎ → ✨ fixes or rewrites " +
+                "your text, and 💬 suggests replies to a message you copied. It runs on this phone: no internet, nothing is sent."
+            else "Fix grammar, rewrite and suggest replies with a small language model that runs on this phone, " +
+                "without internet. Download a .gguf model once (Qwen3.5-0.8B Q4_0, 507 MB, is the one tested), then load it here.",
+            14f, DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+        if (copying) return
+        c.item({
+            asking = true  // the file picker must not re-lock this screen
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2)
+        }) { addView(label(if (f.length() > 0) "Replace model…" else "+  Load model file…", 16f, ACCENT)) }
+        if (f.length() > 0) c.item({ Llm.free(); f.delete(); build() }) { addView(label("Remove model", 16f, DIM)) }
+    }
+
+    /** Copies the picked file into private storage. The picker grants access to that one file: no permission needed. */
+    private fun importModel(uri: android.net.Uri) {
+        copying = true; build()
+        Thread {
+            val tmp = java.io.File(noBackupFilesDir, "model.part")
+            val ok = runCatching {
+                contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 20) } }
+                val magic = tmp.inputStream().use { String(it.readNBytes(4)) }
+                require(magic == "GGUF")
+                Llm.free()
+                tmp.renameTo(Llm.file(this))
+            }.getOrDefault(false)
+            if (!ok) tmp.delete()
+            runOnUiThread {
+                copying = false; build()
+                Toast.makeText(this, if (ok) "Model loaded." else "That isn't a .gguf model file.", Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     // ---- private notes ----

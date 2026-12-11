@@ -1,0 +1,24 @@
+package dev.ghostboard
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PromptTest {
+    @Test fun chatmlTurnsThinkingOff() {
+        val p = Prompt.chatml("Fix this.", "hi")
+        assertTrue(p.contains("<|im_start|>user\nFix this.\n\nhi<|im_end|>"))
+        assertTrue(p.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+    }
+
+    @Test fun cleanStripsChatter() {
+        assertEquals("I am going home.", Prompt.clean("Here is the corrected text:\n\"I am going home.\""))
+        assertEquals("ok", Prompt.clean("<think>hmm</think>\nok<|im_end|>"))
+        assertEquals("Note: keep this", Prompt.clean("Note: keep this"))
+    }
+
+    @Test fun repliesParsed() {
+        assertEquals(listOf("Sure, see you!", "haan bilkul", "Can't today"),
+            Prompt.replies("Here are some replies:\n1. Sure, see you!\n- \"haan bilkul\"\nSure, see you!\n\n3) Can't today\nextra"))
+    }
+}

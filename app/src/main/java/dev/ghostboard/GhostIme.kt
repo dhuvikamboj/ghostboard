@@ -88,6 +88,8 @@ class GhostIme : InputMethodService() {
     private var notesOpen = false
     private var lang = "en"
     private val lexes = HashMap<String, Lexicon>()   // loaded languages; lex is the one in use
+    private var choices: List<String>? = null    // AI answers, shown in place of the keys; tap one to use it
+    private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
     private var reading: String? = null         // an opened secret message, shown in place of the keys
     private var pasteAsk: String? = null        // clipboard preview (secrets masked) waiting for Paste
     private var strokes = 0; private var dels = 0; private var activeMs = 0L; private var lastKeyAt = 0L
@@ -214,10 +216,14 @@ class GhostIme : InputMethodService() {
     override fun onDestroy() {
         clip.removePrimaryClipChangedListener(clipListener)
         save()
+        Llm.stop(); Thread { Llm.free() }.start()
         super.onDestroy()
     }
 
     override fun onEvaluateFullscreenMode() = false
+
+    // The model takes ~600 MB; give it back when Android asks.
+    override fun onTrimMemory(level: Int) { super.onTrimMemory(level); if (level >= TRIM_MEMORY_UI_HIDDEN) Thread { Llm.free() }.start() }
 
     override fun onCreateInputView(): View {
         strip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
@@ -265,7 +271,7 @@ class GhostIme : InputMethodService() {
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
-        ask = null; reading = null; pasteAsk = null; notesOpen = false
+        ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null
         blur = prefs.blur
         shortcuts = runCatching { Shortcuts.load(this) }.getOrDefault(emptyMap())
         prefs.forgetDays.takeIf { it > 0 }?.let { lex?.forget(it) }
@@ -285,7 +291,7 @@ class GhostIme : InputMethodService() {
         prefs.count("tkeys", strokes); prefs.count("tdels", dels); prefs.count("tds", (activeMs / 100).toInt())
         strokes = 0; dels = 0; activeMs = 0
         if (ask != null) { ask = null; word.clear() }
-        reading = null
+        reading = null; choices = null; choiceRange = null; Llm.stop()
         super.onFinishInputView(finishing)
     }
 
@@ -654,6 +660,7 @@ class GhostIme : InputMethodService() {
         if (emoji) { renderEmoji(); drawStrip(); return }
         if (reading != null) { renderReader(); drawStrip(); return }
         if (notesOpen) { renderNotes(); drawStrip(); return }
+        if (choices != null) { renderChoices(); drawStrip(); return }
         if (tools) { renderTools(); drawStrip(); return }
         val kh = prefs.keyHeight
         if (prefs.numberRow && !symbols) keys.addView(row().apply {
@@ -708,7 +715,7 @@ class GhostIme : InputMethodService() {
     /** Asks for a passphrase in the strip. Keys type into the keyboard only; ⏎ or OK hands it to [then]. */
     private fun askFor(prompt: String, hidden: Boolean = true, then: (String) -> Unit) {
         word.clear(); tools = false; emoji = false; symbols = false; shift = false; capsLock = false; pasteAsk = null
-        notesOpen = false; reading = null
+        notesOpen = false; reading = null; choices = null
         ask = Ask(prompt, hidden, then)
         render()
     }
@@ -809,6 +816,60 @@ class GhostIme : InputMethodService() {
         })
     }
 
+    // ---- on-device AI: nothing leaves the phone ----
+
+    private fun runAi(busy: String, work: () -> List<String>?) {
+        if (!Llm.installed(this)) return say("Load an AI model in Ghostboard's settings first.")
+        say(busy)
+        Thread {
+            val out = runCatching(work).getOrNull()
+            h.post {
+                if (out.isNullOrEmpty()) { choiceRange = null; say("The AI couldn't answer. Try shorter text.") }
+                else { flash = null; tools = false; choices = out; render() }
+            }
+        }.start()
+    }
+
+    private fun rewrite(system: String) {
+        if (sensitive) return say("The AI doesn't read password or number fields.")
+        val et = fieldText()
+        val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+        val text = sel.ifEmpty { et?.text?.toString().orEmpty() }
+        if (text.isBlank()) return say("Type or select some text first.")
+        if (text.length > 1500) return say("That's too long for the on-device AI. Select a part of it.")
+        choiceRange = if (sel.isNotEmpty() && et != null) (et.startOffset + minOf(et.selectionStart, et.selectionEnd)).let { it until it + sel.length }
+            else if (et != null) 0 until text.length else null
+        runAi("✨ Thinking, on this phone…") { Llm.chat(this, system, text, maxTokens = (text.length / 2).coerceIn(64, 400))?.let(::listOf) }
+    }
+
+    private fun suggestReplies() {
+        val copied = runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+        if (copied.isNullOrBlank()) return say("Copy the message you want to reply to, then tap 💬.")
+        choiceRange = null
+        runAi("💬 Thinking, on this phone…") { Llm.chat(this, Prompt.REPLIES, "Message: " + copied.take(1000), temp = 0.5f)?.let(Prompt::replies) }
+    }
+
+    /** AI answers stay in the keyboard until you tap one, so the app never sees a version you didn't pick. */
+    private fun renderChoices() {
+        val kh = prefs.keyHeight
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (t in choices.orEmpty()) list.addView(TextView(this).apply {
+            text = t; setTextColor(c.ink); textSize = 15f
+            setPadding(dp(14), dp(10), dp(14), dp(10)); background = pill(c.key)
+            setOnClickListener {
+                tick(it); flushNow()
+                val ic = currentInputConnection
+                choiceRange?.let { r -> ic?.setSelection(r.first, r.last + 1) }
+                ic?.commitText(t, 1)
+                choices = null; choiceRange = null; render()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+        keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
+        keys.addView(row().apply {
+            addView(key("Cancel", special = true, h = kh) { choices = null; choiceRange = null; render(); autoShift() })
+        })
+    }
+
     private fun insertPassword() {
         // Straight to the app: never in the word buffer, the lexicon, history or the clipboard.
         currentInputConnection?.commitText(Seal.password(), 1)
@@ -876,6 +937,11 @@ class GhostIme : InputMethodService() {
             addView(key("📝", special = true, desc = "Private notes") { act { openNotes() } })
             addView(key("🔒", special = true, desc = "Seal: encrypt this message with a passphrase") { act { seal() } })
             addView(key("🔓", special = true, desc = "Open a sealed message you copied") { act { openSealed() } })
+        })
+        keys.addView(row().apply {
+            for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "✨ Fix" else name, special = true,
+                desc = "On-device AI: $name the selection or the whole message") { act { rewrite(system) } })
+            addView(key("💬", special = true, desc = "On-device AI: suggest replies to the message you copied") { act { suggestReplies() } })
         })
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })

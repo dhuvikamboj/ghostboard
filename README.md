@@ -50,6 +50,11 @@ Ghostboard doesn't.
 
 ### Typing
 
+- **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
+  - **✨ Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
+  - **💬** suggests three replies to a message you copied.
+  - Answers stay in the keyboard until you tap one, so the app only ever sees the version you picked. It never reads password fields.
+  - You load the model once from a file (see [On-device AI](#on-device-ai)). The app still requests zero permissions.
 - **🌐 Hindi, Punjabi, Hinglish and Pinglish.** Turn on any mix in Languages; a language key next to ☺ switches between them. Each language has its own suggestions and learns on its own.
   - **हिन्दी:** Devanagari InScript keys (shift gives the second set of letters), a । key, and Hindi completion, prediction and autocorrect.
   - **ਪੰਜਾਬੀ:** Gurmukhi InScript keys. No open Punjabi word list was available, so it starts empty and learns from what you type.
@@ -76,18 +81,30 @@ Ghostboard doesn't.
   - key height
   - vibration and key sounds
   - five accent colours
-- **Zero dependencies.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home.
+- **No libraries but one.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home. The one exception is llama.cpp for the AI, built from source without its networking code.
 
 ## Install
 
 ```bash
+git clone --recursive <this repo>   # or: git submodule update --init
 ./gradlew assembleDebug
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Open **Ghostboard**, tap **Enable Ghostboard**, then **Switch to Ghostboard**.
 
-Requires Android 9 (API 28) or newer.
+Requires Android 9 (API 28) or newer, on a 64-bit ARM phone. Building needs the Android NDK and CMake (Android Studio installs both).
+
+## On-device AI
+
+The AI features use [llama.cpp](https://github.com/ggml-org/llama.cpp) (a git submodule, compiled into a 7 MB native library) and a model file you provide. The model isn't bundled: it's 500 MB, too big for the APK or for GitHub.
+
+1. Download [`Qwen3.5-0.8B-Q4_0.gguf`](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/blob/main/Qwen3.5-0.8B-Q4_0.gguf) (507 MB, Apache 2.0) on the phone.
+2. In Ghostboard, **On-device AI → Load model file…** and pick it. It's copied into the app's private storage; you can delete the download.
+
+Android's file picker hands the app just that one file, so no storage or internet permission is needed. Other Qwen-style (ChatML) `.gguf` models work too.
+
+What to expect from a 0.8B model, measured on an emulator: about 1 second for a sentence once the model is loaded (the first use takes a few seconds). **Fix** and **Shorter** work well. **Formal** sometimes changes who is asking. **Reply** suggestions are generic, and to Hinglish messages they often come back in English. The model uses about 600 MB of memory while loaded and is freed when Android asks for memory back.
 
 ## How ghost mode works
 
@@ -113,6 +130,7 @@ The whole idea is about 20 lines: [`GhostIme.kt`](app/src/main/java/dev/ghostboa
 - [`CleanTest.kt`](app/src/test/java/dev/ghostboard/CleanTest.kt) covers the link cleaner and the hidden-character detector.
 - [`SealTest.kt`](app/src/test/java/dev/ghostboard/SealTest.kt) covers secret messages (round trip, wrong passphrase, tampering) and the password generator.
 - [`CalcTest.kt`](app/src/test/java/dev/ghostboard/CalcTest.kt) covers the calculator, unit conversion and the case changer.
+- [`PromptTest.kt`](app/src/test/java/dev/ghostboard/PromptTest.kt) covers the AI prompt format and cleaning up the model's answers.
 - [`LangTest.kt`](app/src/test/java/dev/ghostboard/LangTest.kt) covers the Indic layouts and Hindi completion and correction.
 - [`FancyTest.kt`](app/src/test/java/dev/ghostboard/FancyTest.kt) and [`PunctTest.kt`](app/src/test/java/dev/ghostboard/PunctTest.kt) cover fancy text and smart punctuation.
 
@@ -134,3 +152,5 @@ The next-word pairs in `app/src/main/assets/pairs_en.txt` are counted from Engli
 The Hindi word list in `app/src/main/assets/words_hi.txt` is trimmed from FrequencyWords' `hi_full.txt` (same source and licence as above). Changes: kept Devanagari words seen at least twice.
 
 The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt` are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.
+
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (`third_party/llama.cpp`) is MIT-licensed. The Qwen3.5 model is not included; it is Apache 2.0.
