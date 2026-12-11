@@ -118,7 +118,10 @@ class SetupActivity : Activity() {
         section("Keyboard").apply {
             choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
             choice("Layout", listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
-            choice("Accent", listOf("Blue" to "blue", "Green" to "green", "Pink" to "pink", "Orange" to "orange", "Purple" to "purple"), prefs.accent) { prefs.accent = it; build() }
+            swatches()
+            choice("Key style", listOf("Rounded" to "rounded", "Square" to "square", "Bubble" to "bubble", "Outline" to "outline", "Flat" to "flat"),
+                prefs.keyStyle) { prefs.keyStyle = it }
+            toggle("Word and character count", "Shown in the strip while you type", { prefs.counter }) { prefs.counter = it }
             choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
             slider()
             toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
@@ -147,6 +150,7 @@ class SetupActivity : Activity() {
 
         ai()
         shortcuts()
+        couples()
         notes()
         apps()
 
@@ -295,10 +299,74 @@ class SetupActivity : Activity() {
 
     // ---- text shortcuts ----
 
+    // ---- for couples ----
+
+    private fun couples() {
+        val c = section("For the two of you")
+        val today = java.time.LocalDate.now()
+        val since = prefs.together.takeIf { it != -1L }?.let(java.time.LocalDate::ofEpochDay)
+        val keyFile = java.io.File(noBackupFilesDir, Love.KEY_FILE)
+        c.addView(label(
+            if (since != null) Love.together(since, today) + "\n" + Love.anniversary(since, today)
+            else "Pencil → ❤️ in the keyboard has sweeter rewrites, love notes, and one-tap sealing with a passphrase you share.",
+            if (since != null) 16f else 14f, if (since != null) ACCENT else DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+        c.item({
+            val d = since ?: today
+            android.app.DatePickerDialog(this, { _, y, m, day ->
+                prefs.together = java.time.LocalDate.of(y, m + 1, day).toEpochDay(); build()
+            }, d.year, d.monthValue - 1, d.dayOfMonth).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
+        }) {
+            addView(label(if (since == null) "+  Together since…" else "Together since ${Love.nice(since)}  (;us, ;anniv)", 16f, if (since == null) ACCENT else INK))
+        }
+        c.item({ editOurKey(keyFile) }) {
+            addView(label(if (keyFile.exists()) "Our key is set (tap to change)" else "+  Set our key", 16f, if (keyFile.exists()) INK else ACCENT))
+        }
+        if (keyFile.exists()) c.item({ keyFile.delete(); build() }) { addView(label("Remove our key", 16f, DIM)) }
+        c.item({ editLines("Love notes", "One per line", prefs.loveNotes) { prefs.loveNotes = it.ifEmpty { Love.NOTES } } }) {
+            addView(label("Love notes: " + prefs.loveNotes.joinToString(" · "), 15f, INK).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        c.item({ editLines("Nicknames", "One per line. Autocorrect never changes these.", prefs.nicknames) { prefs.nicknames = it } }) {
+            addView(label(if (prefs.nicknames.isEmpty()) "+  Nicknames autocorrect leaves alone" else "Nicknames: " + prefs.nicknames.joinToString(", "),
+                15f, if (prefs.nicknames.isEmpty()) ACCENT else INK).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }
+    }
+
+    /** Our key: a passphrase you agree on in person. Seal and Open in the ❤️ tab use it without asking. */
+    private fun editOurKey(f: java.io.File) {
+        val pw = EditText(this).apply {
+            hint = "Passphrase you both know"; setTextColor(INK); setHintTextColor(DIM)
+            background = round(CARD2, 12); setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Our key")
+            .setMessage("Agree on it in person, not in the chat you'll use it in. Kept encrypted on this phone.")
+            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(pw, LinearLayout.LayoutParams(-1, -2)) })
+            .setPositiveButton("Save") { _, _ -> pw.text.toString().takeIf { it.isNotBlank() }?.let { Vault.write(f, it) }; build() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun editLines(title: String, hint: String, now: List<String>, save: (List<String>) -> Unit) {
+        val box = EditText(this).apply {
+            this.hint = hint; setText(now.joinToString("\n")); setTextColor(INK); setHintTextColor(DIM)
+            background = round(CARD2, 12); setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(box, LinearLayout.LayoutParams(-1, -2)) })
+            .setPositiveButton("Save") { _, _ -> save(box.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }); build() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun shortcuts() {
         val c = section("Text shortcuts")
         val all = Shortcuts.load(this)
-        c.addView(label("Type ; and a name, like ;addr, and press space to insert the saved text. Add blanks like {time} and the keyboard asks for them. Encrypted on this phone.", 14f, DIM).apply {
+        c.addView(label("Type ; and a name, like ;addr, and press space to insert the saved text. Built in: ;date, ;time, ;now, ;us, ;anniv. Add blanks like {time} and the keyboard asks for them. Encrypted on this phone.", 14f, DIM).apply {
             setPadding(dp(18), dp(16), dp(18), dp(8))
         })
         for ((k, v) in all.toSortedMap()) c.item({ editShortcut(k, v) }) {
@@ -416,7 +484,7 @@ class SetupActivity : Activity() {
     private fun notes() {
         val c = section("Private notes")
         val all = Notes.load(this)
-        c.addView(label("In the keyboard, ✎ → 📝 lists these. Tap one to insert it. Encrypted on this phone.", 14f, DIM).apply {
+        c.addView(label("In the keyboard, pencil → Privacy → Notes lists these. Tap one to insert it. Encrypted on this phone.", 14f, DIM).apply {
             setPadding(dp(18), dp(16), dp(18), dp(8))
         })
         all.forEachIndexed { i, n ->
@@ -458,7 +526,7 @@ class SetupActivity : Activity() {
     private fun apps() {
         val c = section("Per-app modes")
         val modes = prefs.appModes()
-        c.addView(label("Long-press the ghost in the keyboard to choose a mode for the app you're in. " +
+        c.addView(label("Tap the ghost in the keyboard to choose a mode for the app you're in. " +
             "Without a choice, browsers and social apps use Ghost, notes use Live, and banking uses Incognito.", 14f, DIM).apply {
             setPadding(dp(18), dp(16), dp(18), dp(if (modes.isEmpty()) 16 else 8))
         })
@@ -535,6 +603,24 @@ class SetupActivity : Activity() {
     }
 
     /** A title over a segmented control. */
+    /** Accent colour: a row of swatches, the current one ringed. */
+    private fun LinearLayout.swatches() = item {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.NO_GRAVITY
+        setPadding(dp(18), dp(14), dp(18), dp(16))
+        addView(label("Accent", 16f, INK).apply { setPadding(0, 0, 0, dp(10)) })
+        addView(LinearLayout(context).apply {
+            for ((name, cols) in Prefs.ACCENTS) addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(cols.first)
+                    if (name == prefs.accent) setStroke(dp(3), INK)
+                }
+                contentDescription = "Accent: $name"
+                setOnClickListener { prefs.accent = name; build() }
+            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        })
+    }
+
     private fun <T> LinearLayout.choice(title: String, options: List<Pair<String, T>>, current: T, set: (T) -> Unit) {
         item {
             orientation = LinearLayout.VERTICAL
@@ -627,7 +713,7 @@ class SetupActivity : Activity() {
         /** The three things to know, shown at the top. */
         val BASICS = listOf(
             "👻" to "Tap the ghost at the left of the keyboard's top strip to choose how apps see your typing: Ghost, Live or Incognito. Ghostboard remembers it for each app.",
-            "✎" to "Tap the pencil at the right for tools in three tabs: AI (fix, rewrite, ask), Privacy (seal, redact, passwords) and Edit.",
+            "✎" to "Tap the pencil at the right for tools in four tabs: AI (fix, proofread, ask), Privacy (seal, redact, passwords), Edit, and ❤️ for your partner.",
             "🔥" to "Hold space to wipe everything learned, notes, pins and the encryption key. It asks before wiping.",
         )
 

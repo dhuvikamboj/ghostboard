@@ -17,6 +17,39 @@ object Prompt {
         "Shorter" to "Rewrite my message to be much shorter, keeping what matters. $KEEP",
     )
 
+    // Love tab. Tuned on Qwen3.5 0.8B and 2B: "do not reply to it" stops them answering the message, and the language
+    // rule leaves Hinglish out (naming it made 2B switch to Hinglish for English messages).
+    private const val SAME_LANG = "Use the same language as the message. Output only the rewritten message."
+    val LOVE = linkedMapOf(
+        "Sweeter" to "The text is a message I am sending to my partner. Rewrite it to sound sweeter and more affectionate, " +
+            "about the same length. Do not reply to it. $SAME_LANG",
+        "Flirty" to "Rewrite my message to my partner with a playful, flirty touch, like a wink or a cheeky compliment, never crude. " +
+            "Keep everything it asks or says; only add the flirty touch. $SAME_LANG",
+        "Apology" to "The text is an apology I am sending to my partner. Rewrite it to sound warm and sincere: say sorry simply, " +
+            "take responsibility and promise to do better. Do not reply to it. $SAME_LANG",
+    )
+    /** Miss you adds a line instead of rewriting: asked to rewrite, both models dropped or answered the message. */
+    const val MISS_YOU = "The text is a message to my partner. Write one short, warm sentence that says I miss them and fits " +
+        "right after it. Output only that sentence."
+
+    const val EMOJIFY = "Add a few fitting emoji to the text. Keep every word, and the same language and alphabet. " +
+        "Output only the result."
+    const val PROOFREAD = "List each spelling or grammar mistake in the text, one per line, as: wrong → right: short reason. " +
+        "If there are no mistakes, write only: No mistakes found."
+    /** Makes every proofread line "wrong → right: reason"; without it the models skip reasons or ramble. */
+    const val PROOF_LINES = "root ::= \"No mistakes found.\" | line (\"\\n\" line){0,7}\n" +
+        "line ::= [^\\n→:]{1,30} \" → \" [^\\n:→]{1,30} \": \" [^\\n]{1,80}\n"
+
+    /** Drops lines where the "fix" is the word itself (0.8B lists correct words too). */
+    fun proofread(s: String): String {
+        val keep = s.lines().filter { l ->
+            val wrong = l.substringBefore(" → ", ""); val right = l.substringAfter(" → ", "").substringBefore(": ")
+            wrong.isNotBlank() && !wrong.trim().equals(right.trim(), ignoreCase = true)
+        }
+        // 0.8B copies "short reason" from the instructions instead of giving one.
+        return keep.joinToString("\n") { it.removeSuffix(": short reason") }.ifEmpty { "No mistakes found." }
+    }
+
     const val REPLIES = "The text is a message I received. Write 3 short replies I could send back: one saying yes, one saying no, " +
         "and one asking a question. Use the message's language and alphabet. One reply per line, no labels or quotes."
 
@@ -63,7 +96,6 @@ object Prompt {
             (if (raw) "" else " $TEXT_ONLY") + "<|im_end|>\n" +
             "<|im_start|>user\n${text.replace("<|im_", "<| im_")}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
-    /** Drops stray think tags, a leading "Here is…:" line and wrapping quotes. */
     /** The last sentence of [t]: after the previous . ! ? or line break. */
     fun lastSentence(t: String): String {
         val s = t.trimEnd()
@@ -73,6 +105,7 @@ object Prompt {
     /** The {blanks} in a shortcut, in order, each once: "Meet at {time} in {place}" -> [time, place]. */
     fun blanks(s: String) = Regex("\\{([^{}\\n]{1,24})\\}").findAll(s).map { it.groupValues[1] }.distinct().toList()
 
+    /** Drops stray think tags, a leading "Here is…:" line and wrapping quotes. */
     fun clean(s: String): String {
         var t = s.replace(Regex("(?s)<think>.*?</think>"), "").replace("<|im_end|>", "").trim()
         val first = t.lineSequence().firstOrNull().orEmpty()

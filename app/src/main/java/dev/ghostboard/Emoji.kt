@@ -4,6 +4,19 @@ package dev.ghostboard
 object Emoji {
     private fun split(s: String) = s.split(' ').filter { it.isNotEmpty() }
 
+    /**
+     * Emoji search, offline: words Ghostboard knows (English, Hinglish, Pinglish), then Unicode names ("cat face").
+     * ponytail: matches the first code point's name, so flags and skin tones are found by their base only.
+     */
+    fun search(q: String): List<String> {
+        val w = q.trim().lowercase()
+        if (w.isEmpty()) return emptyList()
+        val named = GROUPS.flatMap { it.second }.distinct().filter { e ->
+            (android.icu.lang.UCharacter.getName(e.codePointAt(0)) ?: "").lowercase().split(' ').any { it.startsWith(w) }
+        }
+        return (EmojiWords.starting(w) + named).distinct()
+    }
+
     val GROUPS: List<Pair<String, List<String>>> = listOf(
         "😀" to split("😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖"),
         "👍" to split("👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💪 🧠 👀 👁️ 👄 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💯 💢 💥 💫 💦 💨 💬 💭 💤"),

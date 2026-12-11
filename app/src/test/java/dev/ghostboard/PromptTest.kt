@@ -54,4 +54,14 @@ class PromptTest {
         assertEquals(listOf("time", "place"), Prompt.blanks("Meet at {time} in {place}? {time} works."))
         assertEquals(emptyList<String>(), Prompt.blanks("no blanks {} or {\n}"))
     }
+
+    @Test fun proofreadKeepsRealMistakes() {
+        assertEquals("tomorow → tomorrow: spelling", Prompt.proofread("market → market: short reason\ntomorow → tomorrow: spelling"))
+        assertEquals("No mistakes found.", Prompt.proofread("tomorrow → Tomorrow: correct"))
+        assertEquals("tomorow → tomorrow", Prompt.proofread("tomorow → tomorrow: short reason"))
+        assertEquals("No mistakes found.", Prompt.proofread("No mistakes found."))
+        // The grammar is the one tested with tools/prompt-test.
+        assertEquals("root ::= \"No mistakes found.\" | line (\"\\n\" line){0,7}\nline ::= [^\\n→:]{1,30} \" → \" [^\\n:→]{1,30} \": \" [^\\n]{1,80}\n",
+            Prompt.PROOF_LINES)
+    }
 }

@@ -58,7 +58,8 @@ Ghostboard doesn't.
 ### Typing
 
 - **✨ On-device AI.** A small language model runs inside the keyboard, on the phone's CPU, with no internet:
-  - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message.
+  - **Fix**, **Formal**, **Friendly** and **Shorter** rewrite the selection or the whole message. **Emoji-ify** adds fitting emoji and keeps every word.
+  - **Proofread** lists each mistake with a reason (`tomorow → tomorrow: spelling`) without changing your text.
   - **The reply button** helps you answer. Copy the messages you got (one or several), tap it, tick the ones to answer, and optionally type what you want to say ("yes coming, speaker broken"). It drafts one reply that covers all of them. With a single message and nothing typed, it offers three quick replies instead.
   - **Continue writing** carries on from the cursor with a sentence or two; tap it to insert.
   - **The summary button** gives a short TL;DR of the last thing you copied, shown only in the keyboard. **Explain** says in plain words what a confusing message means and what the sender wants.
@@ -72,7 +73,7 @@ Ghostboard doesn't.
   - **हिन्दी:** Devanagari InScript keys (shift gives the second set of letters), a । key, and Hindi completion, prediction and autocorrect.
   - **ਪੰਜਾਬੀ:** Gurmukhi InScript keys. No open Punjabi word list was available, so it starts empty and learns from what you type.
   - **Hinglish / Pinglish:** Hindi or Punjabi in English letters, mixed with English. Suggestions come from real romanized spellings (`kidda`, `nahi`, `vich`) plus everyday chat words. The strip also offers the word in its own script: type `kya` and tap `क्या`, or `ghar` and tap `ਘਰ` (about 10,000 Hindi and 7,000 Punjabi words).
-- **😀 Emoji suggestions.** Type `pizza`, `chai` or `pyaar` and a 🍕, ☕ or ❤️ chip appears. About 150 English and Hinglish words, matched on the phone.
+- **😀 Emoji suggestions and search.** Type `pizza`, `chai` or `pyaar` and a 🍕, ☕ or ❤️ chip appears. About 150 English and Hinglish words, matched on the phone. In the emoji panel, 🔍 searches by word (`cat` → 🐱 🐈) using those words plus each emoji's Unicode name.
 - **⌫ Swipe to delete words.** Slide left from backspace: the strip says how many words will go (one more every few millimetres), and letting go deletes them. Slide back to keep everything.
 - **🤪 Silly styles.** Select text, then tools → Edit → **Styles** for mOcK, uwu, ƎSᴚƎΛƎᴚ, uʍop ǝpᴉsdn, ··· −−− ··· Morse, ⠃⠗⠇ Braille, Z̷a̷l̷g̷o̷ glitch, ⓑⓤⓑⓑⓛⓔ, ᵗⁱⁿʸ, ｗｉｄｅ and 🅱🅻🅾🅲🅺 letters.
 - **〰️ Swipe typing.** Drag across the letters. The decoder compares your path with every candidate word's path over the keys, weighs in word frequency and context, and offers the runners-up in the strip. Backspace deletes the whole swiped word.
@@ -85,11 +86,11 @@ Ghostboard doesn't.
   - long-press keys for numbers, symbols and accents (é, ñ, ß)
   - an emoji panel with recents, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
   - an optional number row, and a preview bubble over the key you press
-- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`. **Templates:** put blanks in the text, like `Meet at {time} in {place}?`, and the keyboard asks for each one in the strip before typing it.
+- **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`, `;us`, `;anniv`. **Templates:** put blanks in the text, like `Meet at {time} in {place}?`, and the keyboard asks for each one in the strip before typing it.
 - **“” Smart punctuation.** `--` → —, `...` → …, curly quotes and apostrophes, and `(` `[` `{` `"` insert their closing pair; typing the closer steps over it.
 - **𝓕 Fancy text.** Select text, then tools → Edit → **Fancy** to cycle 𝐛𝐨𝐥𝐝, 𝑖𝑡𝑎𝑙𝑖𝑐, 𝓼𝓬𝓻𝓲𝓹𝓽, 𝗌𝖺𝗇𝗌, 𝚖𝚘𝚗𝚘, s̶t̶r̶i̶k̶e̶ and ꜱᴍᴀʟʟ ᴄᴀᴘꜱ.
 - **🧭 Easy to learn.** The settings screen opens with three basics (the ghost, the pencil, hold space), the strip says what your mode does in words, and the app has its own ghost icon.
-- **✏️ Tools panel.** Tap the pencil at the right of the strip. Three tabs, every button labelled, and the strip says what the open tab works on: **AI** (Fix, Formal, Friendly, Shorter, Ask, Replies, Continue, Summary), **Privacy** (Seal, Open seal, Redact, Hidden ink, Paste once, Notes, Password, Passphrase) and **Edit** (select all, copy, cut, paste, cursor keys with a Select mode, Home/End, undo, redo, **Aa case**, Fancy, Styles). The panel is exactly as tall as the letter keys, so opening it never moves anything. Until you first open it, the strip shows a tappable "AI & privacy tools →".
+- **✏️ Tools panel.** Tap the pencil at the right of the strip. Four tabs, every button labelled, and the strip says what the open tab works on: **AI** (Fix, Proofread, Formal, Friendly, Shorter, Emoji-ify, Ask, Replies, Continue, Summary, Explain), **Privacy** (Seal, Open seal, Redact, Hidden ink, Paste once, Notes, Password, Passphrase), **Edit** (select all, copy, cut, paste, cursor keys with a Select mode, Home/End, undo, redo, **Aa case**, Fancy, Styles) and **❤️** (see below). The panel is exactly as tall as the letter keys, so opening it never moves anything. Until you first open it, the strip shows a tappable "AI & privacy tools →".
 - **🧮 Inline calculator.** Type `=12*4+3` and tap the `51` suggestion. Unit conversions too: `5km` → `3.11 mi`, `100c` → `212°F`. Dates: `=today+30d` → `Sun, 10 Jan 2027`, `=dec25` → `in 14 days (Fri)`. And for deciding things: `=d6`, `=2d20`, `=coin`, or `=pizza,dosa,biryani` to pick one.
 - **🔥 Key heatmap.** The app screen shows which letters you press most and how often each one gets deleted right after you type it, from per-letter counts only.
 - **(◕‿◕) Kaomoji.** The ツ tab in the emoji panel has about 50 text faces.
@@ -100,7 +101,15 @@ Ghostboard doesn't.
   - QWERTY, QWERTZ and AZERTY layouts
   - key height
   - vibration and key sounds
-  - five accent colours
+  - nine accent colours, picked from swatches
+  - key styles: rounded, square, bubble, outline or flat
+  - an optional word and character count in the strip
+- **❤️ For the two of you.** A tab and a settings section for couples:
+  - **Sweeter**, **Flirty** and **Apology** rewrite a message to your partner; **Miss you** adds a warm line to the end of it.
+  - **Our key:** agree on a passphrase in person and save it once. **Seal** then locks a message with it in one tap, and **Open** tries it first, so neither of you types the passphrase in the chat. Stored encrypted, and wiped by hold-space.
+  - **Together counter:** set the day you got together and `;us` types "1 year, 2 months, 5 days together ❤️"; `;anniv` counts down to the next anniversary (29 February falls on the 28th).
+  - **Love notes:** one-tap quick replies you can edit ("Thinking of you ❤️", "Home soon 🏠" …).
+  - **Nicknames:** words autocorrect leaves alone, so "babu" stays "babu".
 - **No libraries but one.** Plain Kotlin and Android Views. No AndroidX, no analytics, no crash reporter, nothing that could phone home. The one exception is llama.cpp for the AI, built from source without its networking code.
 
 ## Install

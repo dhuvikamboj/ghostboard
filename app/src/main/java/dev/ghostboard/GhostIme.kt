@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
@@ -109,6 +110,8 @@ class GhostIme : InputMethodService() {
     private val keyH: Int get() = resources.displayMetrics.let { m ->
         if (m.widthPixels > m.heightPixels) minOf(prefs.keyHeight, (m.heightPixels / m.density * 0.11f).toInt()) else prefs.keyHeight
     }
+    private var nicks = emptySet<String>()        // pet names autocorrect leaves alone
+    private var emojiQuery: String? = null         // the emoji search, shown as the first emoji tab
     private var jobs = 0                           // slow jobs running (sealing, opening…): the strip spins while > 0
     private var lastAsk: String? = null            // the Ask instruction behind the answers on screen, for ☆ Save
     private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
@@ -332,7 +335,8 @@ class GhostIme : InputMethodService() {
         symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         pin = if (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD && prefs.scramblePin)
             "0123456789".map { it.toString() }.shuffled(java.security.SecureRandom()) else null
-        fixOffer = null
+        fixOffer = null; emojiQuery = null
+        nicks = prefs.nicknames.map { it.lowercase() }.toSet()
         word.clear(); pending.clear(); hold = null; flash = null; shift = false; capsLock = false
         emoji = false; tools = false; selecting = false; accents = emptyList(); clipsOpen = false
         ask = null; reading = null; pasteAsk = null; notesOpen = false; choices = null; choiceRange = null; picked = null
@@ -407,7 +411,13 @@ class GhostIme : InputMethodService() {
         val now = Date()
         val d = DateFormat.getDateInstance(DateFormat.LONG).format(now)
         val t = android.text.format.DateFormat.getTimeFormat(this).format(now)
-        return when (k) { "date" -> d; "time" -> t; "now" -> "$d, $t"; else -> null }
+        val since = prefs.together.takeIf { it != -1L }?.let(java.time.LocalDate::ofEpochDay)
+        return when (k) {
+            "date" -> d; "time" -> t; "now" -> "$d, $t"
+            "us" -> since?.let { Love.together(it, java.time.LocalDate.now()) }
+            "anniv" -> since?.let { Love.anniversary(it, java.time.LocalDate.now()) }
+            else -> null
+        }
     }
 
     /** Counts a key for typing speed. Gaps over 2.5 s are pauses, not typing. */
@@ -477,7 +487,7 @@ class GhostIme : InputMethodService() {
         }
         val core = typed.trimEnd { !it.wordChar() }
         val tail = typed.substring(core.length)
-        val fix = if (auto && core.isNotEmpty() && typed != skip) lex?.correct(core, prev)?.takeIf { it != core } else null
+        val fix = if (auto && core.isNotEmpty() && typed != skip && core.lowercase() !in nicks) lex?.correct(core, prev)?.takeIf { it != core } else null
         var w = (fix ?: core) + tail
         if (prefs.scrub && !sensitive && w.isNotEmpty()) {
             val l = lex
@@ -676,6 +686,14 @@ class GhostIme : InputMethodService() {
     }
 
     /** Short status for the idle strip. */
+    /** "12 words · 64 characters" for the whole field, including words ghost mode hasn't sent yet. */
+    private fun counts(): String? {
+        val t = (fieldText()?.text?.toString() ?: return null) + pending + word
+        if (t.isBlank()) return null
+        val words = t.trim().split(Regex("\\s+")).size
+        return "$words word${if (words == 1) "" else "s"} · ${t.codePointCount(0, t.length)} characters"
+    }
+
     private fun modeShort() = when {
         incognito && prefs.incogUntil > System.currentTimeMillis() -> "incognito until " + clock(prefs.incogUntil)
         incognito -> if (privateTab) "private tab: learning nothing" else "learning nothing"
@@ -760,6 +778,8 @@ class GhostIme : InputMethodService() {
         clips.clear(); prefs.recentEmoji = emptyList()
         Shortcuts.save(this, emptyMap()); shortcuts = emptyMap()
         prefs.askSaved = emptyList(); fixOffer = null
+        prefs.together = -1; prefs.nicknames = emptyList(); prefs.loveNotes = Love.NOTES; nicks = emptySet()
+        java.io.File(noBackupFilesDir, Love.KEY_FILE).delete()
         h.removeCallbacks(flush)
         word.clear(); pending.clear(); hold = null; undo = null; prev = null; endSwipe()
         if (!ghost) currentInputConnection?.setComposingText("", 1)
@@ -890,33 +910,43 @@ class GhostIme : InputMethodService() {
     /** All of the field's text, or null if the app doesn't share it. */
     private fun fieldText() = currentInputConnection?.getExtractedText(ExtractedTextRequest(), 0)
 
-    private fun seal() {
+    /** The passphrase you and your partner share, if you set one in the app. Encrypted with the Keystore. */
+    private fun ourKey(): String? = runCatching { Vault.read(java.io.File(noBackupFilesDir, Love.KEY_FILE)) }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+    private fun seal(ourKey: String? = null) {
         val sel = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
         val msg = sel.ifEmpty { fieldText()?.text?.toString().orEmpty() }
         if (msg.isBlank()) return say("Type a message first, then tap Seal.")
         if (Seal.find(msg) != null) return say("That's already sealed.")
+        if (ourKey != null) return sealWith(msg, sel, ourKey, 0L)
         askFor("Passphrase to seal with, then ⏎") { pw ->
             if (pw.isEmpty()) return@askFor say("Not sealed: the passphrase was empty.")
             askFor("Expires after 1h, 1d, 7d… (⏎ for never)", hidden = false) { e ->
                 val secs = Regex("""(\d+)\s*([hdw])""").find(e.lowercase())?.let { m ->
                     m.groupValues[1].toLong() * when (m.groupValues[2]) { "h" -> 3600L; "d" -> 86_400L; else -> 604_800L }
                 } ?: 0L
-                val expires = if (secs > 0) System.currentTimeMillis() / 1000 + secs else 0L
-                jobs++; say("Sealing…")
-                Thread {
-                    val box = Seal.seal(msg, pw, expires)
-                    h.post {
-                        jobs--
-                        val ic = currentInputConnection ?: return@post
-                        if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: msg.length)
-                        ic.commitText(box, 1)
-                        prefs.count("sealed")
-                        say(if (expires > 0) "Sealed until ${whenText(expires)}. Share the passphrase some other way."
-                            else "Sealed. Share the passphrase some other way.")
-                    }
-                }.start()
+                sealWith(msg, sel, pw, if (secs > 0) System.currentTimeMillis() / 1000 + secs else 0L)
             }
         }
+    }
+
+    private fun sealWith(msg: String, sel: String, pw: String, expires: Long) {
+        jobs++; say("Sealing…")
+        Thread {
+            val box = Seal.seal(msg, pw, expires)
+            h.post {
+                jobs--
+                val ic = currentInputConnection ?: return@post
+                if (sel.isEmpty()) ic.setSelection(0, fieldText()?.text?.length ?: msg.length)
+                ic.commitText(box, 1)
+                prefs.count("sealed")
+                say(when {
+                    pw == ourKey() -> "Sealed with our key ❤️"
+                    expires > 0 -> "Sealed until ${whenText(expires)}. Share the passphrase some other way."
+                    else -> "Sealed. Share the passphrase some other way."
+                })
+            }
+        }.start()
     }
 
     private fun whenText(epoch: Long): String = java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.getDefault())
@@ -935,13 +965,13 @@ class GhostIme : InputMethodService() {
         }
         val exp = Seal.expiry(box)
         if (exp > 0 && System.currentTimeMillis() / 1000 >= exp) return say("This message expired ${whenText(exp)}. Ghostboard won't open it.")
-        askFor("Passphrase to open, then ⏎") { pw ->
+        fun open(pw: String, fail: () -> Unit) {
             jobs++; say("Opening…")
             Thread {
                 val text = Seal.open(box, pw)
                 h.post {
                     jobs--
-                    if (text == null) say("Wrong passphrase, or the message was changed.")
+                    if (text == null) fail()
                     else {
                         flash = null
                         reading = (if (ink != null) "Hidden ink:\n\n" else "") + text + (if (exp > 0) "\n\n(Expires ${whenText(exp)}.)" else "")
@@ -950,6 +980,9 @@ class GhostIme : InputMethodService() {
                 }
             }.start()
         }
+        val ask = { askFor("Passphrase to open, then ⏎") { pw -> open(pw) { say("Wrong passphrase, or the message was changed.") } } }
+        // Sealed with our key? Opens without asking; anything else asks as before.
+        ourKey()?.let { k -> open(k, ask) } ?: ask()
     }
 
     /** Hides a secret, optionally sealed, inside the message as invisible characters. */
@@ -1152,6 +1185,23 @@ class GhostIme : InputMethodService() {
     }
 
     /** 📄 TL;DR of what you copied, shown in the keyboard only. */
+    /** Keeps your message and adds a warm line saying you miss them. */
+    private fun missYou() {
+        val text = target() ?: return
+        runAi("Writing…") {
+            Llm.chat(this, Prompt.MISS_YOU, text, maxTokens = 40, grammar = Prompt.LINE)?.let { listOf(text.trimEnd() + " " + it) }
+        }
+    }
+
+    /** Lists each mistake with a short reason, in the keyboard, instead of silently rewriting. */
+    private fun proofread() {
+        val text = target() ?: return
+        choiceRange = null
+        runAi("Checking…", show = { reading = "Proofread\n\n" + it[0] }) {
+            Llm.chat(this, Prompt.PROOFREAD, text, maxTokens = 220, grammar = Prompt.PROOF_LINES)?.let { listOf(Prompt.proofread(it)) }
+        }
+    }
+
     private fun summarize() = readCopied("TL;DR", Prompt.SUMMARY)
     private fun explain() = readCopied("What it means", Prompt.EXPLAIN)
 
@@ -1319,9 +1369,17 @@ class GhostIme : InputMethodService() {
      * does in words, and a hint line says what it works on.
      */
     /** What the open tools tab works on, shown in the strip. */
+    /** One-tap love notes in the strip; edit them in the app. */
+    private fun loveNotes() {
+        tools = false; flash = ""
+        stripActs = prefs.loveNotes.map { n -> n.take(28) to { stripActs = null; insert(n) } }
+        render()
+    }
+
     private fun toolHint() = when (toolTab) {
         0 -> if (Llm.installed(this)) "Works on your selection or whole message" else "Load an AI model in the Ghostboard app first"
         1 -> "Lock, hide or clean what you send"
+        3 -> if (ourKey() == null) "For the two of you. Set our key in the app" else "For the two of you. Seal uses our key"
         else -> "Select text, then copy, cut or restyle it"
     }
 
@@ -1343,12 +1401,14 @@ class GhostIme : InputMethodService() {
         // A tile: an icon (when there is one) over a word. [desc] is the longer TalkBack description.
         fun tile(icon: String?, name: String, desc: String, on: () -> Unit) = key(name, special = true, desc = desc) { act(on) }
             .apply { textSize = 13f; if (icon != null) Icons.top(this, icon); (layoutParams as LinearLayout.LayoutParams).height = -1 }
-        fun tiles(vararg t: TextView) = t.toList().chunked(if (t.size > 8) 5 else 4).forEach { r ->
+        // Three rows of tiles are too short for icon over word, so they show words only.
+        fun tiles(vararg t: TextView) = t.toList().chunked(if (t.size > 8) (t.size + 2) / 3 else 4).forEach { r ->
+            if (t.size > 8) r.forEach { it.setCompoundDrawablesRelative(null, null, null, null) }
             stretch(row().apply { r.forEach(::addView) })
         }
 
         keys.addView(row().apply {
-            listOf("AI", "Privacy", "Edit").forEachIndexed { i, name ->
+            listOf("AI", "Privacy", "Edit", "❤️").forEachIndexed { i, name ->
                 addView(key(name, fill = if (toolTab == i) c.accent else null, special = true, h = kh * 3 / 5) { toolTab = i; render() })
             }
         })
@@ -1357,9 +1417,11 @@ class GhostIme : InputMethodService() {
                 val (fix, formal, friendly, shorter) = Prompt.REWRITE.values.toList()
                 tiles(
                     tile("✨", "Fix", "Fix grammar and spelling") { rewrite(fix) },
+                    tile(null, "Proofread", "List each mistake with a short reason") { proofread() },
                     tile(null, "Formal", "Rewrite to sound polite and professional") { rewrite(formal) },
                     tile(null, "Friendly", "Rewrite to sound warm and friendly") { rewrite(friendly) },
                     tile(null, "Shorter", "Rewrite to be shorter") { rewrite(shorter) },
+                    tile(null, "Emoji-ify", "Add fitting emoji to your message") { rewrite(Prompt.EMOJIFY) },
                     tile("✎", "Ask", "Tell the AI what to do with your text, or what to write") { askAi() },
                     tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
@@ -1385,6 +1447,23 @@ class GhostIme : InputMethodService() {
                 tile("🎲", "Password", "Insert a strong password") { insertPassword() },
                 tile("🔑", "Passphrase", "Insert a passphrase of random words") { insertPassphrase() },
             )
+            3 -> {
+                val (sweeter, flirty, apology) = Prompt.LOVE.values.toList()
+                tiles(
+                    tile(null, "Sweeter", "Rewrite to sound sweeter") { rewrite(sweeter) },
+                    tile(null, "Flirty", "Rewrite to sound playful and flirty") { rewrite(flirty) },
+                    tile(null, "Apology", "Make an apology sound sincere") { rewrite(apology) },
+                    tile(null, "Miss you", "Add a line saying you miss them") { missYou() },
+                    tile("💬", "Notes", "Quick love notes to send") { loveNotes() },
+                    tile("🔒", "Seal", "Seal with our key, in one tap") {
+                        ourKey()?.let { seal(it) } ?: say("Set our key in Ghostboard's settings first.")
+                    },
+                    tile("🔓", "Open", "Open a sealed message you copied") { openSealed() },
+                    tile(null, "Together", "How long you've been together") {
+                        builtin("us")?.let(::insert) ?: say("Set your date in Ghostboard's settings first.")
+                    },
+                )
+            }
             else -> {
                 val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
                 stretch(row().apply {
@@ -1519,7 +1598,8 @@ class GhostIme : InputMethodService() {
     private fun renderEmoji() {
         val kh = keyH
         val recent = prefs.recentEmoji
-        val groups = (if (recent.isNotEmpty()) listOf("🕘" to recent) else emptyList()) + Emoji.GROUPS
+        val found = emojiQuery?.let { q -> listOf("🔍" to Emoji.search(q).ifEmpty { listOf("🤷") }) }.orEmpty()
+        val groups = found + (if (recent.isNotEmpty()) listOf("🕘" to recent) else emptyList()) + Emoji.GROUPS
         emojiTab = emojiTab.coerceIn(0, groups.size - 1)
         keys.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1557,7 +1637,12 @@ class GhostIme : InputMethodService() {
         }
         keys.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8) - 44)))
         keys.addView(row().apply {
-            addView(key("ABC", 1.5f, special = true, h = kh) { emoji = false; render(); autoShift() })
+            addView(key("ABC", 1.5f, special = true, h = kh) { emoji = false; emojiQuery = null; render(); autoShift() })
+            addView(key("🔍", special = true, h = kh, desc = "Search emoji") {
+                askFor("Search emoji, like cat or party ⏎", hidden = false) { q ->
+                    emojiQuery = q.takeIf { it.isNotBlank() }; emojiTab = 0; emoji = true; render()
+                }
+            })
             addView(spaceKey(kh))
             addView(key("⌫", 1.5f, special = true, h = kh, desc = "Delete", repeat = true) {})
         })
@@ -1616,6 +1701,7 @@ class GhostIme : InputMethodService() {
             msg != null -> msg
             tools -> toolHint()
             fixOffer != null -> "Fix:"
+            prefs.counter && !sensitive -> counts() ?: modeShort()
             !prefs.seenTools -> TOOLS_HINT
             else -> modeShort()
         }
@@ -1683,7 +1769,7 @@ class GhostIme : InputMethodService() {
         setTextColor(if (fill != null) c.onAccent else c.ink)
         textSize = if (text.length > 1 && text != "⌫") 15f else 22f
         gravity = Gravity.CENTER
-        background = pill(fill ?: if (special) c.key2 else c.key)
+        background = keyBg(fill ?: if (special) c.key2 else c.key, fill != null)
         layoutParams = LinearLayout.LayoutParams(0, dp(h), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
         if (Icons.has(text)) Icons.show(this, text)
         // Backspace: tap deletes a letter, hold repeats, slide left deletes whole words (one per ~40 dp; slide back to undo).
@@ -1743,6 +1829,20 @@ class GhostIme : InputMethodService() {
         background = pill(if (strong) c.accent else c.key2)
         layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6); gravity = Gravity.CENTER_VERTICAL }
         setOnClickListener { on() }
+    }
+
+    /** A key's background in the chosen key style. [strong] keys (Enter) keep their fill in every style. */
+    private fun keyBg(color: Int, strong: Boolean): Drawable {
+        val st = prefs.keyStyle
+        val g = GradientDrawable().apply {
+            cornerRadius = dp(when (st) { "square" -> 2; "bubble" -> 22; else -> 9 }).toFloat()
+            when {
+                strong || st == "rounded" || st == "square" || st == "bubble" -> setColor(color)
+                st == "outline" -> { setColor(c.bg); setStroke(dp(1), c.dim) }
+                else -> setColor(c.bg)  // flat
+            }
+        }
+        return RippleDrawable(ColorStateList.valueOf(c.press), g, null)
     }
 
     private fun pill(color: Int) = RippleDrawable(

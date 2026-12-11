@@ -13,6 +13,18 @@ class Prefs(private val ctx: Context) {
     var layout: String get() = p.getString("layout", "qwerty")!!; set(v) = p.edit().putString("layout", v).apply()
     var haptics: Boolean get() = p.getBoolean("haptics", true); set(v) = p.edit().putBoolean("haptics", v).apply()
     var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
+    /** Key look: rounded, square, bubble, outline or flat. */
+    var keyStyle: String get() = p.getString("keyStyle", "rounded")!!; set(v) = p.edit().putString("keyStyle", v).apply()
+    var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
+    /** The day you got together (epoch day), or -1. */
+    var together: Long get() = p.getLong("together", -1); set(v) = p.edit().putLong("together", v).apply()
+    var loveNotes: List<String>
+        get() = p.getString("loveNotes", null)?.split('\n')?.filter { it.isNotBlank() } ?: Love.NOTES
+        set(v) = p.edit().putString("loveNotes", v.joinToString("\n")).apply()
+    /** Pet names autocorrect leaves alone. */
+    var nicknames: List<String>
+        get() = p.getString("nicknames", "")!!.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        set(v) = p.edit().putString("nicknames", v.joinToString("\n")).apply()
     var scramblePin: Boolean get() = p.getBoolean("scramblePin", true); set(v) = p.edit().putBoolean("scramblePin", v).apply()
     var splitKeys: Boolean get() = p.getBoolean("splitKeys", true); set(v) = p.edit().putBoolean("splitKeys", v).apply()
     var fixAsType: Boolean get() = p.getBoolean("fixAsType", false); set(v) = p.edit().putBoolean("fixAsType", v).apply()
@@ -116,7 +128,9 @@ class Prefs(private val ctx: Context) {
         val ACCENTS = linkedMapOf(
             "blue" to (0xFFA4BEFF.toInt() to 0xFF3D63DD.toInt()), "green" to (0xFF7BD88F.toInt() to 0xFF1E8E3E.toInt()),
             "pink" to (0xFFFF8FB8.toInt() to 0xFFC2185B.toInt()), "orange" to (0xFFFFB870.toInt() to 0xFFD9650B.toInt()),
-            "purple" to (0xFFC9A4FF.toInt() to 0xFF7A3FD1.toInt()),
+            "purple" to (0xFFC9A4FF.toInt() to 0xFF7A3FD1.toInt()), "red" to (0xFFFF8A80.toInt() to 0xFFD32F2F.toInt()),
+            "teal" to (0xFF64D8CB.toInt() to 0xFF00897B.toInt()), "gold" to (0xFFFFD54F.toInt() to 0xFFA67C00.toInt()),
+            "grey" to (0xFFD0D3DA.toInt() to 0xFF4A4F5C.toInt()),
         )
         val KINDS = listOf("keys", "secrets", "wipes", "scrubbed", "corrected", "links", "hidden", "tkeys", "tdels", "tds", "sealed", "ai")
 

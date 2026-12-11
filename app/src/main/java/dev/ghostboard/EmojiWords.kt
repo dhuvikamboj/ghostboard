@@ -17,4 +17,7 @@ object EmojiWords {
         .associate { it.substringBefore(' ') to it.substringAfter(' ') }
 
     fun forWord(w: String): String? = MAP[w.lowercase()]
+
+    /** Emoji for every word that starts with [q], for emoji search. */
+    fun starting(q: String) = MAP.filterKeys { it.startsWith(q.lowercase()) }.values.distinct()
 }
