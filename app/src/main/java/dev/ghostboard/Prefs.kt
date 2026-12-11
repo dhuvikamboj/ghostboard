@@ -15,6 +15,7 @@ class Prefs(private val ctx: Context) {
     var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
     var ghostDefault: Boolean get() = p.getBoolean("ghostDefault", true); set(v) = p.edit().putBoolean("ghostDefault", v).apply()
     var clipSeconds: Int get() = p.getInt("clipSeconds", 60); set(v) = p.edit().putInt("clipSeconds", v).apply()
+    var seenTools: Boolean get() = p.getBoolean("seenTools", false); set(v) = p.edit().putBoolean("seenTools", v).apply()
     var shield: Boolean get() = p.getBoolean("shield", true); set(v) = p.edit().putBoolean("shield", v).apply()
     var scrub: Boolean get() = p.getBoolean("scrub", false); set(v) = p.edit().putBoolean("scrub", v).apply()
     var clipHistory: Boolean get() = p.getBoolean("clipHistory", true); set(v) = p.edit().putBoolean("clipHistory", v).apply()

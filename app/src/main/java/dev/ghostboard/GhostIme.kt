@@ -86,6 +86,8 @@ class GhostIme : InputMethodService() {
     private var accents: List<String> = emptyList()  // long-press choices shown in the strip
     private var clipsOpen = false
     private var tools = false                   // editing toolbar instead of keys
+    private val TOOLS_HINT = "AI & privacy tools →"   // shown in the strip until the tools are first opened
+    private var toolTab = 0                     // tools panel tab: 0 AI, 1 Privacy, 2 Edit
     private var selecting = false               // toolbar arrows extend the selection
     private var blur = false                    // strip shows dots, not the word (shoulder-surfers)
     private var shortcuts: Map<String, String> = emptyMap()
@@ -1176,6 +1178,17 @@ class GhostIme : InputMethodService() {
         drawStrip()
     }
 
+    /**
+     * The tools panel, in three labelled tabs so nothing is a guess: AI, Privacy and Edit. Every button says what it
+     * does in words, and a hint line says what it works on.
+     */
+    /** What the open tools tab works on, shown in the strip. */
+    private fun toolHint() = when (toolTab) {
+        0 -> if (Llm.installed(this)) "Works on your selection or whole message" else "Load an AI model in the Ghostboard app first"
+        1 -> "Lock, hide or clean what you send"
+        else -> "Select text, then copy, cut or restyle it"
+    }
+
     private fun renderTools() {
         val kh = prefs.keyHeight
         fun act(f: () -> Unit) { flushNow(); undo = null; endSwipe(); prev = null; stripActs = null; f() }
@@ -1187,53 +1200,79 @@ class GhostIme : InputMethodService() {
             ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, m))
             ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, m))
         }
-        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        // The panel is exactly as tall as the letter keys (4 rows), so opening it or switching tabs never moves anything.
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun stretch(r: LinearLayout) = r.apply { for (i in 0 until childCount) getChildAt(i).layoutParams.height = -1 }
+            .also { body.addView(it, LinearLayout.LayoutParams(-1, 0, 1f)) }
+        // A tile: an icon (when there is one) over a word. [desc] is the longer TalkBack description.
+        fun tile(icon: String?, name: String, desc: String, on: () -> Unit) = key(name, special = true, desc = desc) { act(on) }
+            .apply { textSize = 13f; if (icon != null) Icons.top(this, icon); (layoutParams as LinearLayout.LayoutParams).height = -1 }
+        fun tiles(vararg t: TextView) = t.toList().chunked(4).forEach { r ->
+            stretch(row().apply { r.forEach(::addView) })
+        }
+
         keys.addView(row().apply {
-            addView(key("Select all", special = true) { menu(android.R.id.selectAll) })
-            addView(key("Copy", special = true) { menu(android.R.id.copy); selecting = false; render() })
-            addView(key("Cut", special = true) { menu(android.R.id.cut); selecting = false; render() })
-            addView(key("Paste", special = true) { previewPaste() })
+            listOf("AI", "Privacy", "Edit").forEachIndexed { i, name ->
+                addView(key(name, fill = if (toolTab == i) c.accent else null, special = true, h = kh * 3 / 5) { toolTab = i; render() })
+            }
         })
-        keys.addView(row().apply {
-            addView(key("Home") { press(KeyEvent.KEYCODE_MOVE_HOME) })
-            addView(key("▲", desc = "Up") { press(KeyEvent.KEYCODE_DPAD_UP) })
-            addView(key("End") { press(KeyEvent.KEYCODE_MOVE_END) })
-            addView(key(if (selecting) "Selecting" else "Select", fill = if (selecting) c.accent else null,
-                desc = "Arrows extend the selection") { selecting = !selecting; render() })
-        })
-        keys.addView(row().apply {
-            addView(key("◀", desc = "Left") { press(KeyEvent.KEYCODE_DPAD_LEFT) })
-            addView(key("▼", desc = "Down") { press(KeyEvent.KEYCODE_DPAD_DOWN) })
-            addView(key("▶", desc = "Right") { press(KeyEvent.KEYCODE_DPAD_RIGHT) })
-            addView(key("Undo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl) })
-            addView(key("Redo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON) })
-        })
-        keys.addView(row().apply {
-            addView(key("Aa", special = true, desc = "Change case of the selection. Long-press for silly styles",
-                longPress = {
-                    if (currentInputConnection?.getSelectedText(0).isNullOrEmpty()) say("Select some text first.")
-                    else { stripActs = Silly.STYLES.map { (n, f) -> n to { restyle(f) } }; drawStrip() }
-                }) { act { restyle(::nextCase) } })
-            addView(key("𝓕", special = true, desc = "Fancy text: bold, italic, script and more") { act { restyle(Fancy::next) } })
-            addView(key("🎲", special = true, desc = "Insert a strong password. Long-press for a passphrase of words",
-                longPress = { act { insertPassphrase() } }) { act { insertPassword() } })
-            addView(key("📝", special = true, desc = "Private notes") { act { openNotes() } })
-            addView(key("🔒", special = true, desc = "Seal: encrypt this message with a passphrase") { act { seal() } })
-            addView(key("🔓", special = true, desc = "Open a sealed message you copied") { act { openSealed() } })
-        })
-        keys.addView(row().apply {
-            for ((name, system) in Prompt.REWRITE) addView(key(if (name == "Fix") "Fix" else name, special = true,
-                desc = "On-device AI: $name the selection or the whole message") { act { rewrite(system) } })
-            addView(key("💬", special = true, desc = "On-device AI: suggest replies to the message you copied") { act { suggestReplies() } })
-            addView(key("Ask", special = true, desc = "On-device AI: tell it what to do with your text, or what to write") { act { askAi() } })
-        })
-        keys.addView(row().apply {
-            addView(key("█", special = true, desc = "Redact names, numbers, emails and addresses") { act { redact() } })
-            addView(key("🔥", special = true, desc = "Copy the selection to paste once") { act { burnCopy() } })
-            addView(key("🖋", special = true, desc = "Hidden ink: hide a secret inside this message") { act { hideInk() } })
-            addView(key("📄", special = true, desc = "On-device AI: summarize what you copied") { act { summarize() } })
-            addView(key("✍", special = true, desc = "On-device AI: continue writing from the cursor") { act { continueWriting() } })
-        })
+        when (toolTab) {
+            0 -> {
+                val (fix, formal, friendly, shorter) = Prompt.REWRITE.values.toList()
+                tiles(
+                    tile("✨", "Fix", "Fix grammar and spelling") { rewrite(fix) },
+                    tile(null, "Formal", "Rewrite to sound polite and professional") { rewrite(formal) },
+                    tile(null, "Friendly", "Rewrite to sound warm and friendly") { rewrite(friendly) },
+                    tile(null, "Shorter", "Rewrite to be shorter") { rewrite(shorter) },
+                    tile("✎", "Ask", "Tell the AI what to do with your text, or what to write") { askAi() },
+                    tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
+                    tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
+                    tile("📄", "Summary", "Summarize the text you copied") { summarize() },
+                )
+            }
+            1 -> tiles(
+                tile("🔒", "Seal", "Encrypt this message with a passphrase") { seal() },
+                tile("🔓", "Open seal", "Open a sealed message you copied") { openSealed() },
+                tile("█", "Redact", "Black out names, numbers, emails and addresses") { redact() },
+                tile("🖋", "Hidden ink", "Hide a secret inside this message") { hideInk() },
+                tile("🔥", "Paste once", "Copy the selection so it can be pasted only once") { burnCopy() },
+                tile("📝", "Notes", "Private notes, kept on this phone") { openNotes() },
+                tile("🎲", "Password", "Insert a strong password") { insertPassword() },
+                tile("🔑", "Passphrase", "Insert a passphrase of random words") { insertPassphrase() },
+            )
+            else -> {
+                val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+                stretch(row().apply {
+                    addView(key("Select all", special = true) { menu(android.R.id.selectAll) })
+                    addView(key(if (selecting) "Selecting" else "Select", fill = if (selecting) c.accent else null,
+                        desc = "Arrows extend the selection") { selecting = !selecting; render() })
+                    addView(key("Copy", special = true) { menu(android.R.id.copy); selecting = false; render() })
+                    addView(key("Cut", special = true) { menu(android.R.id.cut); selecting = false; render() })
+                    addView(key("Paste", special = true) { previewPaste() })
+                })
+                stretch(row().apply {
+                    addView(key("Home") { press(KeyEvent.KEYCODE_MOVE_HOME) })
+                    addView(key("◀", desc = "Left") { press(KeyEvent.KEYCODE_DPAD_LEFT) })
+                    addView(key("▲", desc = "Up") { press(KeyEvent.KEYCODE_DPAD_UP) })
+                    addView(key("▼", desc = "Down") { press(KeyEvent.KEYCODE_DPAD_DOWN) })
+                    addView(key("▶", desc = "Right") { press(KeyEvent.KEYCODE_DPAD_RIGHT) })
+                    addView(key("End") { press(KeyEvent.KEYCODE_MOVE_END) })
+                })
+                stretch(row().apply {
+                    addView(key("Undo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl) })
+                    addView(key("Redo", special = true) { press(KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON) })
+                    addView(key("Aa case", special = true, desc = "Change case of the selection") { act { restyle(::nextCase) } })
+                    addView(key("Fancy", special = true, desc = "Fancy letters: bold, italic, script and more") { act { restyle(Fancy::next) } })
+                    addView(key("Styles", special = true, desc = "Silly styles: upside down, Morse, Braille and more") {
+                        act {
+                            if (currentInputConnection?.getSelectedText(0).isNullOrEmpty()) say("Select some text first, then tap Styles.")
+                            else { stripActs = Silly.STYLES.map { (n, f) -> n to { restyle(f) } }; drawStrip() }
+                        }
+                    })
+                })
+            }
+        }
+        keys.addView(body, LinearLayout.LayoutParams(-1, dp(4 * (kh + 8) - (kh * 3 / 5 + 8) - (kh + 8))))
         keys.addView(row().apply {
             addView(key("ABC", 1.5f, special = true, h = kh) { tools = false; selecting = false; symbols = false; render(); autoShift() })
             addView(key(if (prefs.oneHand == "off") "◧" else "▭", 1.5f, special = true, h = kh,
@@ -1414,10 +1453,13 @@ class GhostIme : InputMethodService() {
             word.isNotEmpty() -> if (blur && ghost) "•".repeat(word.length) else word.toString()
             msg != null -> msg
             incognito -> if (privateTab) "private tab: remembering nothing" else "incognito"
+            tools -> toolHint()
+            !prefs.seenTools -> TOOLS_HINT
             else -> if (ghost) "ghost mode" else "live mode"
         }
         strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
             if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72) }
+            if (text == TOOLS_HINT) { setTextColor(c.accent); setOnClickListener { tools = true; prefs.seenTools = true; render() } }
         })
         val box = row()
         strip.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(box) },
@@ -1438,6 +1480,7 @@ class GhostIme : InputMethodService() {
                 box.addView(chip("Clear") { clips.clear(); clipsOpen = false; drawStrip() })
             }
             msg != null && word.isEmpty() -> {}
+            tools && word.isEmpty() -> {}  // the strip shows what the open tab does instead of suggestions
             blur && ghost && word.isNotEmpty() && !word.startsWith(";") -> {}  // suggestions would give the word away
             else -> {
                 val alts = word.isEmpty() && swipeAlts.isNotEmpty()
@@ -1452,7 +1495,7 @@ class GhostIme : InputMethodService() {
         }
         strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {
             textSize = 20f; contentDescription = "Editing tools"
-            setOnClickListener { tools = !tools; selecting = false; emoji = false; render(); if (!tools) autoShift() }
+            setOnClickListener { tools = !tools; if (tools) prefs.seenTools = true; selecting = false; emoji = false; render(); if (!tools) autoShift() }
         })
     }
 

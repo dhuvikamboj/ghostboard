@@ -20,7 +20,7 @@ object Icons {
         "📄" to R.drawable.ic_summarize, "◧" to R.drawable.ic_vertical_split, "▭" to R.drawable.ic_fullscreen,
         "✎" to R.drawable.ic_edit, "✕" to R.drawable.ic_close, "📋" to R.drawable.ic_content_paste,
         "🖋" to R.drawable.ic_history_edu, "✍" to R.drawable.ic_edit_note, "📌" to R.drawable.ic_push_pin,
-        "👻" to R.drawable.ic_ghost, "◯" to R.drawable.ic_visibility, "🕶" to R.drawable.ic_visibility_off,
+        "👻" to R.drawable.ic_ghost, "✨" to R.drawable.ic_auto_fix_high, "◯" to R.drawable.ic_visibility, "🕶" to R.drawable.ic_visibility_off,
     )
 
     /** Icons for the settings screen's tips only ("=" is a real key elsewhere). */
@@ -41,6 +41,19 @@ object Icons {
     }
 
     fun has(symbol: String) = symbol in MAP
+
+    /** Puts [symbol]'s icon above [v]'s text, for a labelled tile. */
+    fun top(v: TextView, symbol: String, sizeDp: Int = 22) {
+        val px = (sizeDp * v.resources.displayMetrics.density).toInt()
+        val d = v.context.getDrawable(MAP.getValue(symbol))!!.mutate().apply { setTint(v.currentTextColor); setBounds(0, 0, px, px) }
+        v.setCompoundDrawablesRelative(null, d, null, null)
+        v.compoundDrawablePadding = px / 6
+        // A top drawable sits at the top padding; pad so icon and word sit together in the middle of a tall tile.
+        v.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val pad = ((bottom - top - px - v.compoundDrawablePadding - v.lineHeight) / 2).coerceAtLeast(0)
+            if (v.paddingTop != pad) v.post { v.setPadding(v.paddingLeft, pad, v.paddingRight, 0) }
+        }
+    }
 
     /** Puts [symbol]'s icon before [v]'s text. */
     fun lead(v: TextView, symbol: String, sizeDp: Int = 16) {
