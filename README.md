@@ -99,11 +99,18 @@ Ghostboard doesn't.
 
 ## Install
 
+Download the APK from [Releases](https://github.com/dhuvikamboj/ghostboard/releases) and open it on your phone, or build it:
+
 ```bash
-git clone --recursive <this repo>   # or: git submodule update --init
+git clone --recursive https://github.com/dhuvikamboj/ghostboard   # or: git submodule update --init
 ./gradlew assembleDebug
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Release APKs are signed with this certificate (SHA-256), so you can check a download with `apksigner verify --print-certs`:
+`91:08:f2:fd:3b:fd:85:8a:ae:c5:fe:a4:c4:5d:ad:c4:47:44:4e:52:f2:13:c5:c2:90:0c:b0:a1:c6:32:f6:f9`
+
+To build your own signed release, put a `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) in `~/.ghostboard-keys/` or pass `-PghostboardKeys=path`, then `./gradlew assembleRelease`.
 
 Open **Ghostboard**, tap **Enable Ghostboard**, then **Switch to Ghostboard**.
 

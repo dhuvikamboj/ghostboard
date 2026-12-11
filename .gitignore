@@ -5,3 +5,6 @@ local.properties
 .idea/
 *.iml
 app/.cxx/
+*.jks
+*.keystore
+keystore.properties
