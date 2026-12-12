@@ -116,10 +116,11 @@ class SetupActivity : Activity() {
         }
 
         section("Keyboard").apply {
-            choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled"), prefs.theme) { prefs.theme = it }
+            choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled",
+                "Aurora" to "aurora", "Sunset" to "sunset", "Ocean" to "ocean", "Neon" to "neon"), prefs.theme) { prefs.theme = it }
             choice("Layout", listOf("QWERTY" to "qwerty", "QWERTZ" to "qwertz", "AZERTY" to "azerty"), prefs.layout) { prefs.layout = it }
             swatches()
-            choice("Key style", listOf("Rounded" to "rounded", "Square" to "square", "Bubble" to "bubble", "Outline" to "outline", "Flat" to "flat"),
+            choice("Key style", listOf("Rounded" to "rounded", "Glass" to "glass", "Square" to "square", "Bubble" to "bubble", "Outline" to "outline", "Flat" to "flat"),
                 prefs.keyStyle) { prefs.keyStyle = it }
             toggle("Word and character count", "Shown in the strip while you type", { prefs.counter }) { prefs.counter = it }
             choice("One-handed", listOf("Off" to "off", "Left" to "left", "Right" to "right"), prefs.oneHand) { prefs.oneHand = it }
@@ -127,6 +128,7 @@ class SetupActivity : Activity() {
             toggle("Number row", "1–0 above the letters", { prefs.numberRow }) { prefs.numberRow = it }
             toggle("Swipe up for numbers and symbols", "Swipe up on a letter for the small character on it", { prefs.swipeUp }) { prefs.swipeUp = it }
             toggle("Split keys", "In landscape and on tablets, a gap for two thumbs", { prefs.splitKeys }) { prefs.splitKeys = it }
+            toggle("Lively keyboard", "Keys glow and pop when pressed; the ghost blinks and bounces as you type", { prefs.lively }) { prefs.lively = it }
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
             toggle("Key sounds", "The phone's own key click", { prefs.sounds }) { prefs.sounds = it }

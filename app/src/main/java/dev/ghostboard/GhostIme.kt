@@ -319,6 +319,7 @@ class GhostIme : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        h.removeCallbacks(blink); if (prefs.lively) h.postDelayed(blink, 2500)
         // Screen-capture shield: recorders, screenshots and remote-support tools see a black box, not your keys.
         window.window?.let { w ->
             if (prefs.shield) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -365,6 +366,7 @@ class GhostIme : InputMethodService() {
     }
 
     override fun onFinishInputView(finishing: Boolean) {
+        h.removeCallbacks(blink)
         flushNow()
         save()
         prefs.count("keys", hiddenKeys); hiddenKeys = 0
@@ -440,7 +442,25 @@ class GhostIme : InputMethodService() {
         lastKeyAt = now; strokes++
     }
 
+    private var ghostView: View? = null
+
+    /** The ghost in the strip bounces a little as you type, and blinks now and then. */
+    private fun hop() {
+        val g = ghostView ?: return
+        if (!prefs.lively) return
+        g.animate().cancel(); g.translationY = 0f
+        g.animate().translationY(-dp(3).toFloat()).setDuration(60).withEndAction { g.animate().translationY(0f).setDuration(90).start() }.start()
+    }
+
+    private val blink = object : Runnable {
+        override fun run() {
+            ghostView?.let { g -> g.animate().scaleY(0.15f).setDuration(70).withEndAction { g.animate().scaleY(1f).setDuration(110).start() }.start() }
+            h.postDelayed(this, 3000L + (Math.random() * 4000).toLong())
+        }
+    }
+
     private fun update() {
+        hop()
         if (!ghost && ask == null) currentInputConnection?.setComposingText(word, 1)
         // Fast path while typing a word: change the word's text in place; suggestions follow from the worker.
         val wl = wordLabel
@@ -860,10 +880,13 @@ class GhostIme : InputMethodService() {
     private fun rows() = Langs.get(lang).rows ?: LAYOUTS[prefs.layout] ?: LAYOUTS.getValue("qwerty")
 
     private fun applyTheme() {
-        val base = when (prefs.theme) { "oled" -> OLED; else -> if (prefs.dark()) DARK else LIGHT }
+        val base = THEMES[prefs.theme] ?: when (prefs.theme) { "oled" -> OLED; else -> if (prefs.dark()) DARK else LIGHT }
         val a = Prefs.ACCENTS[prefs.accent] ?: Prefs.ACCENTS.getValue("blue")
-        c = base.copy(accent = if (base === LIGHT) a.second else a.first)
-        if (::root.isInitialized) root.setBackgroundColor(c.bg)
+        // Gradient themes bring their own accent; the others use the one picked in the app.
+        c = if (base.grad != null) base else base.copy(accent = if (base === LIGHT) a.second else a.first)
+        if (::root.isInitialized) {
+            if (c.grad != null) root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, c.grad) else root.setBackgroundColor(c.bg)
+        }
         render()
     }
 
@@ -1344,7 +1367,7 @@ class GhostIme : InputMethodService() {
             text = (if (on) "☑  " else "☐  ") + cl.text.replace('\n', ' ')
             setTextColor(c.ink); textSize = 15f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(14), dp(10), dp(14), dp(10)); background = pill(if (on) c.accent else c.key)
-            if (on) setTextColor(c.bg)
+            if (on) setTextColor(c.onAccent)
             setOnClickListener { tick(it); if (!sel.remove(cl)) sel.add(cl); render() }
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
         keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
@@ -1879,7 +1902,7 @@ class GhostIme : InputMethodService() {
             return
         }
         strip.addView(label(if (incognito) "🕶" else if (ghost) "👻" else "◯", c.accent, 0f).apply {
-            textSize = 20f
+            textSize = 20f; ghostView = this
             contentDescription = modeSays() + ". Tap to change"
             setOnClickListener {
                 val now = SystemClock.uptimeMillis()
@@ -2010,14 +2033,16 @@ class GhostIme : InputMethodService() {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         longFired = false; v.isPressed = true; tick(v)
+                        if (prefs.lively) v.animate().scaleX(0.93f).scaleY(0.93f).setDuration(50).start()
                         if (prefs.keyPopup) keys.preview(v as TextView)
                         if (longPress != null) this@GhostIme.h.postDelayed(lpRun, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                     }
                     MotionEvent.ACTION_UP -> {
                         v.isPressed = false; keys.preview(null); this@GhostIme.h.removeCallbacks(lpRun)
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
                         if (!longFired) on()
                     }
-                    MotionEvent.ACTION_CANCEL -> { v.isPressed = false; keys.preview(null); this@GhostIme.h.removeCallbacks(lpRun) }
+                    MotionEvent.ACTION_CANCEL -> { v.isPressed = false; keys.preview(null); this@GhostIme.h.removeCallbacks(lpRun); v.animate().scaleX(1f).scaleY(1f).setDuration(90).start() }
                 }
                 true
             }
@@ -2050,12 +2075,17 @@ class GhostIme : InputMethodService() {
         val g = GradientDrawable().apply {
             cornerRadius = dp(when (st) { "square" -> 2; "bubble" -> 22; else -> 9 }).toFloat()
             when {
+                st == "glass" && !strong -> {
+                    // See-through, with a thin light edge. Already see-through colours (gradient themes) stay as they are.
+                    setColor(if (color ushr 24 == 0xFF) (color and 0xFFFFFF) or 0x66000000 else color)
+                    setStroke(dp(1), (c.ink and 0xFFFFFF) or 0x33000000)
+                }
                 strong || st == "rounded" || st == "square" || st == "bubble" -> setColor(color)
                 st == "outline" -> { setColor(c.bg); setStroke(dp(1), c.dim) }
                 else -> setColor(c.bg)  // flat
             }
         }
-        return RippleDrawable(ColorStateList.valueOf(c.press), g, null)
+        return RippleDrawable(ColorStateList.valueOf(if (prefs.lively) (c.accent and 0xFFFFFF) or 0x66000000 else c.press), g, null)
     }
 
     private fun pill(color: Int) = RippleDrawable(
@@ -2176,6 +2206,7 @@ class GhostIme : InputMethodService() {
     private data class Colors(
         val bg: Int, val key: Int, val key2: Int, val ink: Int, val dim: Int,
         val accent: Int, val onAccent: Int, val warn: Int, val press: Int,
+        val grad: IntArray? = null,  // gradient themes paint this behind everything; their keys are see-through
     )
 
     private companion object {
@@ -2213,6 +2244,14 @@ class GhostIme : InputMethodService() {
             0xFF8A8D96.toInt(), 0xFFA4BEFF.toInt(), 0xFF0E0F12.toInt(), 0xFFC9343A.toInt(), 0x40FFFFFF)
         val OLED = Colors(0xFF000000.toInt(), 0xFF151517.toInt(), 0xFF222226.toInt(), 0xFFEDEDF0.toInt(),
             0xFF7E818A.toInt(), 0xFFA4BEFF.toInt(), 0xFF000000.toInt(), 0xFFC9343A.toInt(), 0x40FFFFFF)
+        private fun gradient(top: Int, mid: Int, bottom: Int, accent: Int) = Colors(0x00000000, 0x2EFFFFFF, 0x47FFFFFF, 0xFFF2F4FA.toInt(),
+            0xFFB4BACB.toInt(), accent, 0xFF0B1220.toInt(), 0xFFC9343A.toInt(), 0x40FFFFFF, intArrayOf(top, mid, bottom))
+        val THEMES = mapOf(
+            "aurora" to gradient(0xFF0B1F3A.toInt(), 0xFF0F4C5C.toInt(), 0xFF2B1B5A.toInt(), 0xFF7CF5C8.toInt()),
+            "sunset" to gradient(0xFF3A1230.toInt(), 0xFF8A2D4A.toInt(), 0xFFE0703A.toInt(), 0xFFFFD08A.toInt()),
+            "ocean" to gradient(0xFF02131F.toInt(), 0xFF053B5C.toInt(), 0xFF0A6E8C.toInt(), 0xFF6FD3FF.toInt()),
+            "neon" to gradient(0xFF0A0014.toInt(), 0xFF2A0A4A.toInt(), 0xFF004D5C.toInt(), 0xFFFF4FD8.toInt()),
+        )
         val LIGHT = Colors(0xFFE9EBEF.toInt(), 0xFFFFFFFF.toInt(), 0xFFD3D7DF.toInt(), 0xFF15171C.toInt(),
             0xFF6B7080.toInt(), 0xFF3D63DD.toInt(), 0xFFFFFFFF.toInt(), 0xFFC9343A.toInt(), 0x22000000)
     }

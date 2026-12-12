@@ -15,6 +15,8 @@ class Prefs(private val ctx: Context) {
     var keyHeight: Int get() = p.getInt("keyHeight", 50); set(v) = p.edit().putInt("keyHeight", v).apply()
     /** Key look: rounded, square, bubble, outline or flat. */
     var keyStyle: String get() = p.getString("keyStyle", "rounded")!!; set(v) = p.edit().putString("keyStyle", v).apply()
+    /** Key press glow and the ghost that blinks and bounces. */
+    var lively: Boolean get() = p.getBoolean("lively", true); set(v) = p.edit().putBoolean("lively", v).apply()
     var swipeUp: Boolean get() = p.getBoolean("swipeUp", true); set(v) = p.edit().putBoolean("swipeUp", v).apply()
     var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
     /** The day you got together (epoch day), or -1. */
@@ -117,7 +119,7 @@ class Prefs(private val ctx: Context) {
 
     fun dark(): Boolean = when (theme) {
         "light" -> false
-        "dark", "oled" -> true
+        "dark", "oled", "aurora", "sunset", "ocean", "neon" -> true
         else -> ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     }
 
