@@ -19,8 +19,8 @@ android {
         applicationId = "dev.ghostboard"
         minSdk = 28 // ClipboardManager.clearPrimaryClip()
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.5.3"
+        versionCode = 9
+        versionName = "0.6.0"
         ndk { abiFilters += "arm64-v8a" } // ponytail: phones only; add x86_64 for Intel emulators
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static") } }
     }
