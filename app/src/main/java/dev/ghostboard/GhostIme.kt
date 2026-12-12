@@ -124,6 +124,7 @@ class GhostIme : InputMethodService() {
     private var jobs = 0                           // slow jobs running (sealing, opening…): the strip spins while > 0
     private var lastAsk: String? = null            // the Ask instruction behind the answers on screen, for ☆ Save
     private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
+    private var qrCode: Array<BooleanArray>? = null  // a QR code shown in place of the keys
     private var reading: String? = null         // an opened secret message, shown in place of the keys
     private var pasteAsk: String? = null        // clipboard preview (secrets masked) waiting for Paste
     private var strokes = 0; private var dels = 0; private var activeMs = 0L; private var lastKeyAt = 0L
@@ -871,6 +872,7 @@ class GhostIme : InputMethodService() {
         keys.removeAllViews()
         layoutHand()
         if (emoji) { renderEmoji(); drawStrip(); return }
+        if (qrCode != null) { renderQr(); drawStrip(); return }
         if (reading != null) { renderReader(); drawStrip(); return }
         if (notesOpen) { renderNotes(); drawStrip(); return }
         if (choices != null) { renderChoices(); drawStrip(); return }
@@ -936,7 +938,7 @@ class GhostIme : InputMethodService() {
     /** Asks for a passphrase in the strip. Keys type into the keyboard only; ⏎ or OK hands it to [then]. */
     private fun askFor(prompt: String, hidden: Boolean = true, then: (String) -> Unit) {
         word.clear(); tools = false; emoji = false; symbols = false; shift = false; capsLock = false; pasteAsk = null
-        notesOpen = false; reading = null; choices = null; picked = null
+        notesOpen = false; reading = null; choices = null; picked = null; qrCode = null
         ask = Ask(prompt, hidden, then)
         render()
     }
@@ -1062,6 +1064,24 @@ class GhostIme : InputMethodService() {
     }
 
     /** An opened message stays in the keyboard: the app you're in never gets it. */
+    /** Results of a utility, in place of the keys; tap one to insert it (or replace the text it worked on). */
+    private fun utilChoices(vararg list: String) { choices = list.toList(); flash = "Tap one to use it."; tools = false; render() }
+
+    private fun renderQr() {
+        val q = qrCode ?: return
+        keys.addView(object : View(this) {
+            override fun onDraw(cv: Canvas) {
+                val side = minOf(width, height); val cell = side / (q.size + 8f)  // 4 modules of white margin each side
+                val x0 = (width - side) / 2f; val y0 = (height - side) / 2f
+                val p = Paint().apply { color = 0xFFFFFFFF.toInt() }
+                cv.drawRect(x0, y0, x0 + side, y0 + side, p); p.color = 0xFF000000.toInt()
+                for (y in q.indices) for (x in q.indices) if (q[y][x])
+                    cv.drawRect(x0 + (x + 4) * cell, y0 + (y + 4) * cell, x0 + (x + 5) * cell, y0 + (y + 5) * cell, p)
+            }
+        }, LinearLayout.LayoutParams(-1, dp(3 * (keyH + 8))))
+        keys.addView(row().apply { addView(key("Done", special = true, h = keyH) { qrCode = null; render(); autoShift() }) })
+    }
+
     private fun renderReader() {
         keys.addView(ScrollView(this).apply {
             addView(TextView(context).apply {
@@ -1443,6 +1463,7 @@ class GhostIme : InputMethodService() {
     private fun toolHint() = when (toolTab) {
         0 -> if (Llm.installed(this)) "Works on your selection or whole message" else "Load an AI model in the Ghostboard app first"
         1 -> "Lock, hide or clean what you send"
+        4 -> "Calculate, convert, scan, count, pick"
         3 -> if (ourKey() == null) "For the two of you. Set our key in the app" else "For the two of you. Seal uses our key"
         else -> "Select text, then copy, cut or restyle it"
     }
@@ -1472,7 +1493,7 @@ class GhostIme : InputMethodService() {
         }
 
         keys.addView(row().apply {
-            listOf("AI", "Privacy", "Edit", "❤️").forEachIndexed { i, name ->
+            listOf("AI", "Privacy", "Edit", "❤️", "🧰").forEachIndexed { i, name ->
                 addView(key(name, fill = if (toolTab == i) c.accent else null, special = true, h = kh * 3 / 5) { toolTab = i; render() })
             }
         })
@@ -1538,6 +1559,77 @@ class GhostIme : InputMethodService() {
                     },
                 )
             }
+            4 -> tiles(
+                tile(null, "Calc", "Work out a sum, a date or a dice roll") {
+                    askFor("Sum like 12*4+3, or today+30d, d6 ⏎", hidden = false) { q ->
+                        val w = q.trim()
+                        val r = Calc.eval(w)?.let(Calc::fmt) ?: Calc.date(w) ?: Calc.roll(w)
+                        if (r == null) say("That isn't a sum.") else utilChoices(r)
+                    }
+                },
+                tile(null, "Convert", "Convert units, or money at a rate you give") {
+                    askFor("5 km, 100 c, 1 GB, or 100 usd to inr at 83 ⏎", hidden = false) { q ->
+                        val m = Utils.money(q)
+                        when {
+                            m != null && m.rate != null -> utilChoices(m.at(m.rate))
+                            m != null -> say("No internet here, so add a rate: 100 usd to inr at 83")
+                            else -> Utils.convert(q)?.let { utilChoices(*it.toTypedArray()) } ?: say("I don't know that unit.")
+                        }
+                    }
+                },
+                tile(null, "Tip", "Split a bill with a tip") {
+                    askFor("Bill, tip %, people: 1240 10 3 ⏎", hidden = false) { q ->
+                        Utils.tip(q)?.let { utilChoices(*it.toTypedArray()) } ?: say("Type the bill first, like 1240 10 3.")
+                    }
+                },
+                tile(null, "Clock", "Time in another city, or turn 5pm IST into your time") {
+                    askFor("City, or 5pm IST ⏎ (blank for all cities)", hidden = false) { q ->
+                        Utils.clock(q, java.time.ZonedDateTime.now())?.let { utilChoices(*it.toTypedArray()) } ?: say("Try a city or a time like 5pm IST.")
+                    }
+                },
+                tile(null, "Colour", "Hex, rgb and hsl of a colour") {
+                    askFor("Hex like #ff8800, or ⏎ for a random colour", hidden = false) { q ->
+                        val c = if (q.isBlank()) java.util.Random().nextInt(0x1000000) else Utils.parseHex(q)
+                        if (c == null) say("That isn't a hex colour.") else utilChoices(*Utils.colorFormats(c).toTypedArray())
+                    }
+                },
+                tile(null, "QR code", "Show the selection or copied text as a QR code") {
+                    val t = currentInputConnection?.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
+                        ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+                    val q = t?.let { if (Seal.find(it) != null || Guard.mask(it) != it) null else Qr.encode(it) }
+                    when {
+                        t.isNullOrBlank() -> say("Select or copy some text first.")
+                        Guard.mask(t) != t -> say("That looks like a secret, so no QR code.")
+                        q == null -> say("That's too long for a QR code.")
+                        else -> { qrCode = q; render() }
+                    }
+                },
+                tile(null, "Find", "Find and replace in the selection or message") {
+                    askFor("Find ⏎", hidden = false) { f ->
+                        if (f.isEmpty()) return@askFor say("Nothing to find.")
+                        askFor("Replace with ⏎", hidden = false) { r ->
+                            val t = target(100_000) ?: return@askFor
+                            val n = Regex(Regex.escape(f), RegexOption.IGNORE_CASE).findAll(t).count()
+                            if (n == 0) say("Couldn't find \"$f\".") else { utilChoices(t.replace(f, r, ignoreCase = true)); flash = "Replaced $n. Tap to apply." }
+                        }
+                    }
+                },
+                tile(null, "Lines", "Sort, number, dedupe, join or split lines") {
+                    val t = target(100_000) ?: return@tile
+                    stripActs = Utils.LINE_OPS.map { (n, f) -> n to { stripActs = null; utilChoices(f(t)) } }; drawStrip()
+                },
+                tile(null, "Stats", "Words, reading time and most-used words") {
+                    val t = target(100_000) ?: return@tile
+                    reading = Utils.stats(t); render()
+                },
+                tile(null, "Random", "A random number, or one pick from a list") {
+                    askFor("1-100, or a list like pizza, dosa, biryani ⏎", hidden = false) { q ->
+                        val items = Utils.items(q)
+                        val r = if (items.size > 1 && items.any { o -> o.any(Char::isLetter) }) items.random() else Utils.number(q)
+                        if (r == null) say("That range doesn't work.") else utilChoices(r)
+                    }
+                },
+            )
             else -> {
                 val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
                 stretch(row().apply {
