@@ -1022,7 +1022,7 @@ class GhostIme : InputMethodService() {
                 ic.commitText(box, 1)
                 prefs.count("sealed")
                 say(when {
-                    pw == ourKey() -> "Sealed with our key ❤️"
+                    pw == ourKey() -> "Sealed with our key"
                     expires > 0 -> "Sealed until ${whenText(expires)}. Share the passphrase some other way."
                     else -> "Sealed. Share the passphrase some other way."
                 })
@@ -1410,7 +1410,7 @@ class GhostIme : InputMethodService() {
         if (clips.size > 1) { tools = false; picked = mutableSetOf(clips[0]); render(); return }
         val copied = clips.firstOrNull()?.text
             ?: runCatching { clip.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-        if (copied.isNullOrBlank()) return say("Copy the messages you want to reply to, then tap 💬.")
+        if (copied.isNullOrBlank()) return say("Copy the messages you want to reply to, then tap Replies.")
         draftReply(listOf(copied))
     }
 
@@ -1437,10 +1437,11 @@ class GhostIme : InputMethodService() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (cl in clips.reversed()) list.addView(TextView(this).apply {
             val on = cl in sel
-            text = (if (on) "☑  " else "☐  ") + cl.text.replace('\n', ' ')
+            text = cl.text.replace('\n', ' ')
             setTextColor(c.ink); textSize = 15f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(14), dp(10), dp(14), dp(10)); background = pill(if (on) c.accent else c.key)
             if (on) setTextColor(c.onAccent)
+            Icons.lead(this, if (on) "☑" else "☐", 20)
             setOnClickListener { tick(it); if (!sel.remove(cl)) sel.add(cl); render() }
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
         keys.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(3 * (kh + 8))))
@@ -1474,7 +1475,7 @@ class GhostIme : InputMethodService() {
         keys.addView(row().apply {
             addView(key("Cancel", special = true, h = kh) { choices = null; choiceRange = null; flash = null; render(); autoShift() })
             lastAsk?.takeIf { it !in prefs.askSaved }?.let { a ->
-                addView(key("☆ Save prompt", special = true, h = kh) {
+                addView(key("Save prompt", special = true, h = kh) {
                     prefs.askSaved = (prefs.askSaved + a).takeLast(4); lastAsk = null
                     flash = "Saved as a button in the AI tab"; render()
                 })
@@ -1613,9 +1614,9 @@ class GhostIme : InputMethodService() {
                 // Your saved Ask instructions. Long-press one to remove it.
                 prefs.askSaved.takeIf { it.isNotEmpty() }?.let { saved ->
                     stretch(row().apply {
-                        for (p in saved) addView(key("★ " + p.take(22), special = true, desc = "Ask: $p. Long-press to remove",
+                        for (p in saved) addView(key(p.take(22), special = true, desc = "Ask: $p. Long-press to remove",
                             longPress = { prefs.askSaved = prefs.askSaved - p; render() }) { tools = false; askAi(p) }
-                            .apply { textSize = 12f; maxLines = 2 })
+                            .apply { textSize = 12f; maxLines = 2; Icons.lead(this, "★", 14) })
                     })
                 }
             }
@@ -1896,7 +1897,8 @@ class GhostIme : InputMethodService() {
             addView(row().apply {
                 groups.forEachIndexed { i, (icon, _) ->
                     addView(TextView(context).apply {
-                        text = icon; textSize = 20f; gravity = Gravity.CENTER
+                        text = icon; textSize = 20f; gravity = Gravity.CENTER; setTextColor(c.ink)
+                        if (Icons.has(icon)) Icons.show(this, icon, 24)
                         setPadding(dp(12), dp(6), dp(12), dp(6))
                         if (i == emojiTab) background = pill(c.key2)
                         setOnClickListener { emojiTab = i; render() }

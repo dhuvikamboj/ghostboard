@@ -140,7 +140,7 @@ class SetupActivity : Activity() {
         }
 
         section("Languages").apply {
-            addView(label("Turn on more than one and a language key appears next to ☺. Tap it to switch.", 14f, DIM).apply {
+            addView(label("Turn on more than one and a language key appears next to the emoji key. Tap it to switch.", 14f, DIM).apply {
                 setPadding(dp(18), dp(16), dp(18), dp(8))
             })
             val desc = mapOf(
@@ -315,7 +315,7 @@ class SetupActivity : Activity() {
         val keyFile = java.io.File(noBackupFilesDir, Love.KEY_FILE)
         c.addView(label(
             if (since != null) Love.together(since, today) + "\n" + Love.anniversary(since, today)
-            else "Pencil → ❤️ in the keyboard has sweeter rewrites, love notes, and one-tap sealing with a passphrase you share.",
+            else "Pencil → the heart tab in the keyboard has sweeter rewrites, love notes, and one-tap sealing with a passphrase you share.",
             if (since != null) 16f else 14f, if (since != null) ACCENT else DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
         c.item({
             val d = since ?: today
@@ -340,7 +340,7 @@ class SetupActivity : Activity() {
         }
     }
 
-    /** Our key: a passphrase you agree on in person. Seal and Open in the ❤️ tab use it without asking. */
+    /** Our key: a passphrase you agree on in person. Seal and Open in the heart tab use it without asking. */
     private fun editOurKey(f: java.io.File) {
         val pw = EditText(this).apply {
             hint = "Passphrase you both know"; setTextColor(INK); setHintTextColor(DIM)
@@ -428,8 +428,8 @@ class SetupActivity : Activity() {
         val f = Llm.file(this)
         c.addView(label(
             if (copying) "Copying the model… keep this screen open. It takes a minute or two."
-            else if (f.length() > 0) "Model ready (${f.length() / 1_000_000} MB). In the keyboard, ✎ → ✨ fixes or rewrites " +
-                "your text, and 💬 suggests replies to a message you copied. It runs on this phone: no internet, nothing is sent."
+            else if (f.length() > 0) "Model ready (${f.length() / 1_000_000} MB). In the keyboard, pencil → AI fixes or rewrites " +
+                "your text, and Replies suggests replies to a message you copied. It runs on this phone: no internet, nothing is sent."
             else "Fix grammar, rewrite and suggest replies with a small language model that runs on this phone, " +
                 "without internet. Download a .gguf model once (Qwen3.5-2B Q4_0, 1.2 GB, works best; Qwen3.5-0.8B Q4_0, 507 MB, " +
                 "for smaller phones), then load it here.",
@@ -725,12 +725,12 @@ class SetupActivity : Activity() {
         /** The three things to know, shown at the top. */
         val BASICS = listOf(
             "👻" to "Tap the ghost at the left of the keyboard's top strip to choose how apps see your typing: Ghost, Live or Incognito. Ghostboard remembers it for each app.",
-            "✎" to "Tap the pencil at the right for tools in four tabs: AI (fix, proofread, ask), Privacy (seal, redact, passwords), Edit, and ❤️ for your partner.",
+            "✎" to "Tap the pencil at the right for tools in four tabs: AI (fix, proofread, ask), Privacy (seal, redact, passwords), Edit, and a heart tab for your partner.",
             "🔥" to "Hold space to wipe everything learned, notes, pins and the encryption key. It asks before wiping.",
         )
 
         val TIPS = listOf(
-            "✨" to "Ask the AI something you'll want again? Tap ☆ Save prompt and it becomes a button in the AI tab.",
+            "✨" to "Ask the AI something you'll want again? Tap Save prompt and it becomes a button in the AI tab.",
             "💬" to "Copy a confusing message, then pencil → AI → Explain for what it means in plain words.",
             "🕶" to "Picked Incognito? Tap 10 min or 1 hour to make it every app's mode for a while.",
             "👻" to "Triple-tap the ghost to hide the keyboard and wipe the clipboard at once.",
