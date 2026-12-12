@@ -20,6 +20,13 @@ class UtilsTest {
         assertEquals("c\nb\na", op("Reverse")("a\nb\nc"))
     }
 
+    @Test fun stopwatchFormat() {
+        assertEquals("00:00.00", Utils.stopwatch(0))
+        assertEquals("01:23.45", Utils.stopwatch(83_450))
+        assertEquals("1:02:03.45", Utils.stopwatch(3_723_450))
+        assertEquals("00:00.00", Utils.stopwatch(-5))
+    }
+
     @Test fun textStats() {
         val s = Utils.stats("Hello there. Hello again!\n\nNew para here.")
         assertTrue(s, s.startsWith("7 words"))

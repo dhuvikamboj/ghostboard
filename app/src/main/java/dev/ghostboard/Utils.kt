@@ -27,6 +27,12 @@ object Utils {
         "No blanks" to { t -> lines(t).filter { it.isNotBlank() }.joinToString("\n") },
     )
 
+    /** 83450 ms -> "01:23.45"; an hour or more -> "1:02:03.45". */
+    fun stopwatch(ms: Long): String {
+        val t = ms.coerceAtLeast(0); val cs = t / 10 % 100; val s = t / 1000 % 60; val m = t / 60_000 % 60; val h = t / 3_600_000
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d.%02d", h, m, s, cs) else String.format(Locale.US, "%02d:%02d.%02d", m, s, cs)
+    }
+
     // ---- text stats ----
 
     private val STOP = setOf("the", "a", "an", "and", "or", "to", "of", "in", "on", "is", "it", "i", "you", "for", "that",

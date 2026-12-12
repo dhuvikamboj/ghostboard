@@ -124,6 +124,20 @@ class GhostIme : InputMethodService() {
     private var jobs = 0                           // slow jobs running (sealing, opening…): the strip spins while > 0
     private var lastAsk: String? = null            // the Ask instruction behind the answers on screen, for ☆ Save
     private var choiceRange: IntRange? = null      // the text an AI rewrite replaces, or null to insert at the cursor
+    // The calculator keypad and the stopwatch, each shown in place of the keys.
+    private var calcOpen = false
+    private val calcExpr = StringBuilder()
+    private var swOpen = false
+    private var swRunning = false
+    private var swStartAt = 0L
+    private var swAccum = 0L
+    private val swLaps = ArrayList<Long>()
+    private var swText: TextView? = null
+    private fun swElapsed() = swAccum + if (swRunning) SystemClock.elapsedRealtime() - swStartAt else 0L
+    private val swTick = object : Runnable {
+        override fun run() { swText?.text = Utils.stopwatch(swElapsed()); if (swRunning && swOpen) h.postDelayed(this, 40) }
+    }
+    private fun calcResult() = Calc.eval(calcExpr.toString())?.let(Calc::fmt)
     private var qrCode: Array<BooleanArray>? = null  // a QR code shown in place of the keys
     private var reading: String? = null         // an opened secret message, shown in place of the keys
     private var pasteAsk: String? = null        // clipboard preview (secrets masked) waiting for Paste
@@ -366,7 +380,8 @@ class GhostIme : InputMethodService() {
     }
 
     override fun onFinishInputView(finishing: Boolean) {
-        h.removeCallbacks(blink)
+        h.removeCallbacks(blink); h.removeCallbacks(swTick); calcOpen = false; swOpen = false  // a running stopwatch keeps its time
+
         flushNow()
         save()
         prefs.count("keys", hiddenKeys); hiddenKeys = 0
@@ -899,6 +914,8 @@ class GhostIme : InputMethodService() {
         layoutHand()
         if (emoji) { renderEmoji(); drawStrip(); return }
         if (qrCode != null) { renderQr(); drawStrip(); return }
+        if (calcOpen) { renderCalc(); drawStrip(); return }
+        if (swOpen) { renderStopwatch(); drawStrip(); return }
         if (reading != null) { renderReader(); drawStrip(); return }
         if (notesOpen) { renderNotes(); drawStrip(); return }
         if (choices != null) { renderChoices(); drawStrip(); return }
@@ -964,7 +981,7 @@ class GhostIme : InputMethodService() {
     /** Asks for a passphrase in the strip. Keys type into the keyboard only; ⏎ or OK hands it to [then]. */
     private fun askFor(prompt: String, hidden: Boolean = true, then: (String) -> Unit) {
         word.clear(); tools = false; emoji = false; symbols = false; shift = false; capsLock = false; pasteAsk = null
-        notesOpen = false; reading = null; choices = null; picked = null; qrCode = null
+        notesOpen = false; reading = null; choices = null; picked = null; qrCode = null; calcOpen = false; swOpen = false
         ask = Ask(prompt, hidden, then)
         render()
     }
@@ -1092,6 +1109,59 @@ class GhostIme : InputMethodService() {
     /** An opened message stays in the keyboard: the app you're in never gets it. */
     /** Results of a utility, in place of the keys; tap one to insert it (or replace the text it worked on). */
     private fun utilChoices(vararg list: String) { choices = list.toList(); flash = "Tap one to use it."; tools = false; render() }
+
+    private fun renderCalc() {
+        val kh = keyH; val rh = kh * 7 / 10
+        fun k(t: String, op: Boolean = false) = key(t, special = op, h = rh, desc = when (t) { "÷" -> "Divide"; "×" -> "Times"; "-" -> "Minus"; else -> null }) {
+            calcExpr.append(t); drawStrip()
+        }
+        fun r(vararg v: TextView) = keys.addView(row().apply { v.forEach(::addView) })
+        r(k("7"), k("8"), k("9"), k("÷", true), key("⌫", special = true, h = rh, desc = "Delete. Hold to clear",
+            longPress = { calcExpr.setLength(0); drawStrip() }) { if (calcExpr.isNotEmpty()) calcExpr.setLength(calcExpr.length - 1); drawStrip() })
+        r(k("4"), k("5"), k("6"), k("×", true), k("(", true))
+        r(k("1"), k("2"), k("3"), k("-", true), k(")", true))
+        r(k("0"), k("."), k("%", true), k("+", true), key("=", fill = c.accent, h = rh, desc = "Equals") {
+            calcResult()?.let { calcExpr.setLength(0); calcExpr.append(it) }; drawStrip()
+        })
+        keys.addView(row().apply {
+            addView(key("ABC", 1.5f, special = true, h = kh) { calcOpen = false; render(); autoShift() })
+            addView(key("Insert", 3f, special = true, h = kh, desc = "Type the result") {
+                val res = calcResult() ?: return@key say("Type a sum first.")
+                calcOpen = false; insert(res); render(); autoShift()
+            })
+        })
+    }
+
+    private fun renderStopwatch() {
+        val kh = keyH
+        keys.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            addView(TextView(context).apply {
+                swText = this; text = Utils.stopwatch(swElapsed()); setTextColor(c.ink); textSize = 44f
+                typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                setTextColor(c.dim); textSize = 14f; gravity = Gravity.CENTER; minLines = 3
+                text = swLaps.withIndex().toList().takeLast(3).joinToString("\n") { (i, t) -> "Lap ${i + 1}  ${Utils.stopwatch(t)}" }
+            })
+        }, LinearLayout.LayoutParams(-1, dp(2 * (kh + 8))))
+        keys.addView(row().apply {
+            addView(key("Reset", special = true, h = kh) {
+                swRunning = false; swAccum = 0; swLaps.clear(); h.removeCallbacks(swTick); render()
+            })
+            addView(key(if (swRunning) "Stop" else "Start", 1.5f, fill = c.accent, h = kh) {
+                if (swRunning) { swAccum += SystemClock.elapsedRealtime() - swStartAt; swRunning = false }
+                else { swStartAt = SystemClock.elapsedRealtime(); swRunning = true }
+                render()
+            })
+            addView(key("Lap", special = true, h = kh, desc = "Mark a lap") { if (swRunning) { swLaps += swElapsed(); render() } })
+        })
+        keys.addView(row().apply {
+            addView(key("ABC", 1.5f, special = true, h = kh) { swOpen = false; h.removeCallbacks(swTick); render(); autoShift() })
+            addView(key("Insert", 3f, special = true, h = kh, desc = "Type the time") { swOpen = false; insert(Utils.stopwatch(swElapsed())); render(); autoShift() })
+        })
+        h.removeCallbacks(swTick); if (swRunning) h.post(swTick)
+    }
 
     private fun renderQr() {
         val q = qrCode ?: return
@@ -1630,6 +1700,8 @@ class GhostIme : InputMethodService() {
                         else -> { qrCode = q; render() }
                     }
                 },
+                tile(null, "Keypad", "A calculator keypad") { calcExpr.setLength(0); calcOpen = true; tools = false; render() },
+                tile(null, "Stopwatch", "Time something, then type the time") { swOpen = true; tools = false; render() },
                 tile(null, "Find", "Find and replace in the selection or message") {
                     askFor("Find ⏎", hidden = false) { f ->
                         if (f.isEmpty()) return@askFor say("Nothing to find.")
@@ -1892,6 +1964,14 @@ class GhostIme : InputMethodService() {
             strip.addView(chip("OK", strong = true) { enter() })
             return
         }
+        if (calcOpen || swOpen) {
+            strip.addView(label(if (calcOpen) "🧮" else "⏱", c.accent, 0f).apply { textSize = 20f })
+            if (calcOpen) {
+                strip.addView(label(calcExpr.ifEmpty { "Tap numbers" }.toString(), if (calcExpr.isEmpty()) c.dim else c.ink, 1f))
+                calcResult()?.takeIf { calcExpr.isNotEmpty() }?.let { r -> strip.addView(chip("= $r", strong = true) { calcOpen = false; insert(r); render(); autoShift() }) }
+            } else strip.addView(label("Stopwatch", c.dim, 1f))
+            return
+        }
         val pa = pasteAsk
         if (pa != null) {
             strip.addView(label("📋", c.accent, 0f))
@@ -1973,7 +2053,7 @@ class GhostIme : InputMethodService() {
         }
         strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {
             textSize = 20f; contentDescription = "Editing tools"
-            setOnClickListener { tools = !tools; if (tools) prefs.seenTools = true; selecting = false; emoji = false; render(); if (!tools) autoShift() }
+            setOnClickListener { tools = !tools; calcOpen = false; swOpen = false; if (tools) prefs.seenTools = true; selecting = false; emoji = false; render(); if (!tools) autoShift() }
         })
     }
 
