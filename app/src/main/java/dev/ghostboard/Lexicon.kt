@@ -49,7 +49,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
     }
 
     /** The word to replace [typed] with, or null to leave it alone. */
-    @Synchronized fun correct(typed: String, prev: String? = null): String? {
+    @Synchronized fun correct(typed: String, prev: String? = null, twoSlips: Boolean = true): String? {
         val w = typed.lowercase()
         CONTRACTIONS[w]?.let { return matchCase(typed, it) }
         if (w == "i") return "I"
@@ -59,7 +59,7 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         // Two edits away: a bounded edit-distance check over words of similar length. Generating every two-edit
         // string instead (up to 300k per call) took 50-250 ms per key on a phone and made typing lag.
         val cands = near.ifEmpty {
-            if (w.length < 5 || !latin) emptyList()  // ponytail: no edits2 for Indic scripts
+            if (!twoSlips || w.length < 5 || !latin) emptyList()  // ponytail: no edits2 for Indic scripts
             else ((w.length - 2)..(w.length + 2)).flatMap { byLen[it].orEmpty() }.plus(user.keys).filter { within2(w, it) }
         }
         val penalty = if (near.isEmpty()) 3.0 else 0.0

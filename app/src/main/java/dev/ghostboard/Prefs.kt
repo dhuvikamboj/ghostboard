@@ -17,6 +17,13 @@ class Prefs(private val ctx: Context) {
     var keyStyle: String get() = p.getString("keyStyle", "rounded")!!; set(v) = p.edit().putString("keyStyle", v).apply()
     /** Key press glow and the ghost that blinks and bounces. */
     var lively: Boolean get() = p.getBoolean("lively", true); set(v) = p.edit().putBoolean("lively", v).apply()
+    /** How hard autocorrect tries: off, gentle (one slip, contractions, "i") or normal (also two slips). */
+    var correction: String get() = p.getString("correction", "normal")!!; set(v) = p.edit().putString("correction", v).apply()
+    /** Word suggestions: completions while you type and the next word after a space. */
+    var suggest: Boolean get() = p.getBoolean("suggest", true); set(v) = p.edit().putBoolean("suggest", v).apply()
+    var autoCap: Boolean get() = p.getBoolean("autoCap", true); set(v) = p.edit().putBoolean("autoCap", v).apply()
+    /** Two spaces in a row make ". ". */
+    var dotSpace: Boolean get() = p.getBoolean("dotSpace", true); set(v) = p.edit().putBoolean("dotSpace", v).apply()
     var swipeUp: Boolean get() = p.getBoolean("swipeUp", true); set(v) = p.edit().putBoolean("swipeUp", v).apply()
     var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
     /** The day you got together (epoch day), or -1. */

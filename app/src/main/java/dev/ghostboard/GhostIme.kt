@@ -510,7 +510,7 @@ class GhostIme : InputMethodService() {
         if (ask != null) { word.append(' '); update(); return }
         stroke()
         val now = SystemClock.uptimeMillis()
-        if (word.isEmpty() && auto && now - lastSpaceAt < 700) {
+        if (word.isEmpty() && auto && prefs.dotSpace && now - lastSpaceAt < 700) {
             val t = textBefore()
             if (t.length >= 2 && t.last() == ' ' && t[t.length - 2].isLetterOrDigit()) {
                 unsend(1); undo = null; endSwipe(); send(". "); prev = null; lastSpaceAt = 0
@@ -539,7 +539,8 @@ class GhostIme : InputMethodService() {
         }
         val core = typed.trimEnd { !it.wordChar() }
         val tail = typed.substring(core.length)
-        val fix = if (auto && core.isNotEmpty() && typed != skip && core.lowercase() !in nicks) lex?.correct(core, prev)?.takeIf { it != core } else null
+        val fix = if (auto && prefs.correction != "off" && core.isNotEmpty() && typed != skip && core.lowercase() !in nicks)
+            lex?.correct(core, prev, prefs.correction == "normal")?.takeIf { it != core } else null
         var w = (fix ?: core) + tail
         if (prefs.scrub && !sensitive && w.isNotEmpty()) {
             val l = lex
@@ -620,6 +621,7 @@ class GhostIme : InputMethodService() {
         val want = when {
             word.isNotEmpty() -> false
             f and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0 -> true
+            !prefs.autoCap -> false
             f and InputType.TYPE_TEXT_FLAG_CAP_WORDS != 0 -> t.isEmpty() || t.last().isWhitespace()
             f and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0 -> sentenceStart(t)
             else -> false
@@ -859,12 +861,13 @@ class GhostIme : InputMethodService() {
             .sorted().take(3).map { ";$it" to false }
         if (!auto) return emptyList()
         if (word.isEmpty() && swipeAlts.isNotEmpty()) return swipeAlts.map { it to false }
-        if (word.isEmpty()) return l.predict(prev).map { it to false }
+        if (word.isEmpty()) return if (prefs.suggest) l.predict(prev).map { it to false } else emptyList()
         val typed = word
         val core = typed.trimEnd { !it.wordChar() }
         if (core != typed) return emptyList()
-        val fix = if (typed != skip && core.lowercase() !in nicks) l.correct(core, prev)?.takeIf { it != core } else null
-        val comp = l.complete(core, prev).filter { it != fix }
+        val fix = if (prefs.correction != "off" && typed != skip && core.lowercase() !in nicks)
+            l.correct(core, prev, prefs.correction == "normal")?.takeIf { it != core } else null
+        val comp = if (prefs.suggest) l.complete(core, prev).filter { it != fix } else emptyList()
         return (listOfNotNull(fix?.let { it to true }) + comp.map { it to false }).take(3)
     }
 

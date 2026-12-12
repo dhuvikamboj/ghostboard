@@ -132,6 +132,10 @@ class SetupActivity : Activity() {
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
             toggle("Key sounds", "The phone's own key click", { prefs.sounds }) { prefs.sounds = it }
+            choice("Autocorrect", listOf("Off" to "off", "Gentle" to "gentle", "Normal" to "normal"), prefs.correction) { prefs.correction = it }
+            toggle("Word suggestions", "Completions as you type, and the next word after a space", { prefs.suggest }) { prefs.suggest = it }
+            toggle("Capitalise sentences", "Start each sentence with a capital letter", { prefs.autoCap }) { prefs.autoCap = it }
+            toggle("Double space for full stop", "Tap space twice to end a sentence", { prefs.dotSpace }) { prefs.dotSpace = it }
             toggle("Smart punctuation", "-- to —, ... to …, curly quotes, and ( [ \" close themselves", { prefs.smartPunct }) { prefs.smartPunct = it }
         }
 
