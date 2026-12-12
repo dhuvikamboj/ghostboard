@@ -14,6 +14,8 @@ class LexiconTest {
 
     @Test fun fixesCommonTypos() {
         assertEquals("the", lex.correct("teh"))
+        assertTrue("the" in lex.alternatives("teh"))
+        assertTrue("hello" !in lex.alternatives("hello"))
         // Gentle: one slip is still fixed, but words two slips away are left alone.
         assertEquals("because", lex.correct("becuase", null, twoSlips = true))
         assertEquals("hello", lex.correct("hrllo", null, twoSlips = false))

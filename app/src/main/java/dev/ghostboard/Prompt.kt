@@ -66,6 +66,9 @@ object Prompt {
 
     const val CONTINUE = "Continue the text with one or two more sentences, in the same language, style and point of view. " +
         "Output only the new sentences."
+    const val TONE = "Say how this message will sound to the person who reads it, in one short sentence that starts " +
+        "with the tone in a word or two (for example: Friendly, Curt, Angry, Sarcastic, Formal, Warm). " +
+        "Use the same language as the message."
     const val EXPLAIN = "Explain the text in plain, simple words: what it means and what the sender wants. " +
         "Two or three short sentences. Output only the explanation."
     const val SUMMARY = "Summarize the text in 2 or 3 short sentences. Output only the summary."

@@ -24,6 +24,12 @@ class Prefs(private val ctx: Context) {
     var autoCap: Boolean get() = p.getBoolean("autoCap", true); set(v) = p.edit().putBoolean("autoCap", v).apply()
     /** Two spaces in a row make ". ". */
     var dotSpace: Boolean get() = p.getBoolean("dotSpace", true); set(v) = p.edit().putBoolean("dotSpace", v).apply()
+    /** A shortcut's name alone ("omw" + space) expands it, not only ";omw". */
+    var plainShortcuts: Boolean get() = p.getBoolean("plainShortcuts", true); set(v) = p.edit().putBoolean("plainShortcuts", v).apply()
+    /** Other words for the word the cursor is on, shown when you tap into a word. */
+    var wordAlts: Boolean get() = p.getBoolean("wordAlts", true); set(v) = p.edit().putBoolean("wordAlts", v).apply()
+    /** The skin tone (1-5, light to dark) applied to emoji that have one; 0 for the default yellow. */
+    var skinTone: Int get() = p.getInt("skinTone", 0); set(v) = p.edit().putInt("skinTone", v).apply()
     var swipeUp: Boolean get() = p.getBoolean("swipeUp", true); set(v) = p.edit().putBoolean("swipeUp", v).apply()
     var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
     /** The day you got together (epoch day), or -1. */

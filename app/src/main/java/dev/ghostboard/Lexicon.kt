@@ -72,6 +72,15 @@ class Lexicon(base: Map<String, Long>, private val seed: Map<String, List<Pair<S
         return if (diff.size == 1 && cand[diff[0]] in near[typed[diff[0]]].orEmpty()) 2.0 else 0.0
     }
 
+    /** Other words for [typed], best first: a slip or two away, completions, and the autocorrection. Never [typed] itself. */
+    @Synchronized fun alternatives(typed: String, prev: String? = null, n: Int = 5): List<String> {
+        val w = typed.lowercase()
+        if (w.length < 2 || !w.all { it in alpha }) return emptyList()
+        val c = (edits1(w, alpha).filter(::known) + complete(w, prev, 5) + listOfNotNull(correct(typed, prev)))
+            .map { matchCase(typed, it) }.filter { it != typed }.distinct()
+        return c.sortedByDescending { score(it.lowercase(), prev) }.take(n)
+    }
+
     /** Words starting with [prefix], best first. */
     @Synchronized fun complete(prefix: String, prev: String?, n: Int = 3): List<String> {
         val p = prefix.lowercase()

@@ -459,6 +459,24 @@ class GhostIme : InputMethodService() {
 
     private var ghostView: View? = null
 
+    /** Tapping into a word in the app offers other words for it. Our own typing moves the cursor too, so ignore that. */
+    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candStart: Int, candEnd: Int) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candStart, candEnd)
+        if (!prefs.wordAlts || !auto || sensitive || word.isNotEmpty() || ask != null || tools || emoji || hold != null) return
+        if (newSelStart != newSelEnd || newSelStart == oldSelStart || SystemClock.uptimeMillis() - lastTouchAt < 700) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(30, 0)?.toString().orEmpty().takeLastWhile { it.isLetter() }
+        val after = ic.getTextAfterCursor(30, 0)?.toString().orEmpty().takeWhile { it.isLetter() }
+        val w = before + after
+        val l = lex
+        if (l == null || w.length < 2) { if (stripActs != null) { stripActs = null; drawStrip() }; return }
+        val alts = l.alternatives(w, prev)
+        stripActs = if (alts.isEmpty()) null else alts.map { a ->
+            a to { ic.deleteSurroundingText(before.length, after.length); ic.commitText(a, 1); stripActs = null; drawStrip() }
+        }
+        drawStrip()
+    }
+
     /** The ghost in the strip bounces a little as you type, and blinks now and then. */
     private fun hop() {
         val g = ghostView ?: return
@@ -537,13 +555,16 @@ class GhostIme : InputMethodService() {
         finish(" ")
     }
 
+    private fun ghostOnlyAsk() = ask != null  // answers to the keyboard's own questions are never expanded
+
     /** Finish the current word with [sep]. The leak guard may hold it until the user decides. */
     private fun finish(sep: String, then: () -> Unit = {}) {
         if (hold != null) return
         accents = emptyList()
         val typed = word.toString()
         // ";addr" -> your saved text. Never corrected, learned or held by the guard: it's yours.
-        val snip = if (typed.length > 1 && typed[0] == ';') typed.substring(1).lowercase().let { shortcuts[it] ?: builtin(it) } else null
+        val snip = if (typed.length > 1 && typed[0] == ';') typed.substring(1).lowercase().let { shortcuts[it] ?: builtin(it) }
+            else if (prefs.plainShortcuts && !sensitive && !ghostOnlyAsk() && typed.length > 1) shortcuts[typed.lowercase()] else null
         if (snip != null) {
             skip = null
             val blanks = Prompt.blanks(snip)
@@ -1382,6 +1403,14 @@ class GhostIme : InputMethodService() {
     private fun summarize() = readCopied("TL;DR", Prompt.SUMMARY)
     private fun explain() = readCopied("What it means", Prompt.EXPLAIN)
 
+    /** How the message you're writing may sound to the person who reads it. */
+    private fun toneCheck() {
+        val text = target() ?: return
+        runAi("Reading…", show = { reading = "How it sounds\n\n" + it[0] }) {
+            Llm.chat(this, Prompt.TONE, text, maxTokens = 80, grammar = Prompt.LINE)?.let(::listOf)
+        }
+    }
+
     /** Reads what you copied to the AI and shows its answer in the keyboard only. */
     private fun readCopied(title: String, task: String) {
         val copied = clips.firstOrNull()?.text
@@ -1610,6 +1639,7 @@ class GhostIme : InputMethodService() {
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
                     tile("📄", "Summary", "Summarize the text you copied") { summarize() },
                     tile(null, "Explain", "Explain the message you copied in plain words") { explain() },
+                    tile(null, "Tone", "How your message sounds to the reader") { toneCheck() },
                 )
                 // Your saved Ask instructions. Long-press one to remove it.
                 prefs.askSaved.takeIf { it.isNotEmpty() }?.let { saved ->
@@ -1701,6 +1731,7 @@ class GhostIme : InputMethodService() {
                         else -> { qrCode = q; render() }
                     }
                 },
+                tile(null, "Settings", "Flip common settings without leaving the keyboard") { quickSettings() },
                 tile(null, "Keypad", "A calculator keypad") { calcExpr.setLength(0); calcOpen = true; tools = false; render() },
                 tile(null, "Stopwatch", "Time something, then type the time") { swOpen = true; tools = false; render() },
                 tile(null, "Find", "Find and replace in the selection or message") {
@@ -1922,7 +1953,14 @@ class GhostIme : InputMethodService() {
                         layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                         setOnClickListener {
                             // The grid isn't redrawn here, so Recent doesn't reorder under your finger.
-                            tick(it); insert(e); if (!faces) useEmoji(e)
+                            val out = if (!faces && prefs.skinTone > 0) toned(e, prefs.skinTone) else e
+                            tick(it); insert(out); if (!faces) useEmoji(out)
+                        }
+                        if (!faces && toned(e, 1) != e) setOnLongClickListener {
+                            // Hold a hand or person for its skin tones. The one you pick is used from then on.
+                            stripActs = listOf(e to { prefs.skinTone = 0; insert(e); useEmoji(e); stripActs = null; drawStrip() }) +
+                                (1..5).map { n -> toned(e, n).let { t -> t to { prefs.skinTone = n; insert(t); useEmoji(t); stripActs = null; drawStrip() } } }
+                            drawStrip(); true
                         }
                     })
                 }
@@ -1940,6 +1978,34 @@ class GhostIme : InputMethodService() {
             addView(spaceKey(kh))
             addView(key("⌫", 1.5f, special = true, h = kh, desc = "Delete", repeat = true) {})
         })
+    }
+
+    private val toneCache = HashMap<String, Boolean>()
+    private val glyphs by lazy { Paint() }
+
+    /** [e] in skin tone [n] (1-5) if the phone's font has that, else [e]. Only single-character emoji take a tone. */
+    private fun toned(e: String, n: Int): String {
+        val base = e.replace("\uFE0F", "")
+        if (base.codePointCount(0, base.length) != 1) return e
+        val t = base + String(Character.toChars(0x1F3FA + n))
+        return if (toneCache.getOrPut(base) { glyphs.hasGlyph(t) }) t else e
+    }
+
+    /** Quick settings: chips that flip common settings without leaving the keyboard. */
+    private fun quickSettings() {
+        fun flip(label: String, on: Boolean, set: (Boolean) -> Unit) = "$label: ${if (on) "on" else "off"}" to { set(!on); quickSettings() }
+        val themes = listOf("system", "light", "dark", "oled", "aurora", "sunset", "ocean", "neon")
+        val levels = listOf("off", "gentle", "normal")
+        stripActs = listOf(
+            "Autocorrect: ${prefs.correction}" to { prefs.correction = levels[(levels.indexOf(prefs.correction) + 1) % 3]; chipKey = ""; quickSettings() },
+            flip("Suggestions", prefs.suggest) { prefs.suggest = it; chipKey = "" },
+            flip("Haptics", prefs.haptics) { prefs.haptics = it },
+            flip("Sounds", prefs.sounds) { prefs.sounds = it },
+            flip("Key preview", prefs.keyPopup) { prefs.keyPopup = it },
+            flip("Number row", prefs.numberRow) { prefs.numberRow = it; render() },
+            "Theme: ${prefs.theme}" to { prefs.theme = themes[(themes.indexOf(prefs.theme) + 1) % themes.size]; applyTheme(); quickSettings() },
+        )
+        drawStrip()
     }
 
     /** Remembers an emoji for 🕘 Recent, except in incognito. */
@@ -2063,7 +2129,10 @@ class GhostIme : InputMethodService() {
 
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
+    private var lastTouchAt = 0L  // any key press, in every mode; stroke() skips incognito
+
     private fun tick(v: View) {
+        lastTouchAt = SystemClock.uptimeMillis()
         if (prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         if (prefs.sounds) audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, -1f)  // the phone's own click
     }
