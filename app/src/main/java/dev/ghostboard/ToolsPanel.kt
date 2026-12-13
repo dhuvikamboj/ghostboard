@@ -32,21 +32,31 @@ internal fun GhostIme.renderTools() {
     // A tile: an icon (when there is one) over a word. [desc] is the longer TalkBack description.
     fun tile(icon: String?, name: String, desc: String, on: () -> Unit) = key(name, special = true, desc = desc) { act(on) }
         .apply { textSize = 13f; if (icon != null) Icons.top(this, icon); (layoutParams as LinearLayout.LayoutParams).height = -1 }
-    // Three rows of tiles are too short for icon over word, so they show words only.
-    fun tiles(vararg t: TextView) = t.toList().chunked(if (t.size > 8) (t.size + 2) / 3 else 4).forEach { r ->
-        if (t.size > 8) r.forEach { it.setCompoundDrawablesRelative(null, null, null, null) }
-        stretch(row().apply { r.forEach(::addView) })
+
+    // Two layers: the tabs on top say what kind of tool, the small row under them names the group, then the tiles.
+    fun grouped(layout: List<Pair<String, List<String>>>, tiles: List<TextView>, extra: Map<String, List<TextView>> = emptyMap()) {
+        toolGroup = toolGroup.coerceIn(0, layout.size - 1)
+        body.addView(row().apply {
+            layout.forEachIndexed { i, (name, _) ->
+                addView(key(name, fill = if (toolGroup == i) c.key2 else null, h = kh * 2 / 5, desc = "$name tools") { toolGroup = i; render() }
+                    .apply { textSize = 13f; if (toolGroup == i) { setTextColor(c.accent); typeface = Typeface.DEFAULT_BOLD } })
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
+        val byName = tiles.associateBy { it.text.toString() }
+        val shown = layout[toolGroup].second.mapNotNull(byName::get) + extra[layout[toolGroup].first].orEmpty()
+        shown.forEach { it.setCompoundDrawablesRelative(null, null, null, null) }  // words only: some tiles had an icon and most didn't
+        shown.chunked(if (shown.size in 5..6) 3 else 4).forEach { r -> stretch(row().apply { r.forEach(::addView) }) }
     }
 
     keys.addView(row().apply {
         listOf("AI", "Privacy", "Edit", "❤️", "🧰").forEachIndexed { i, name ->
-            addView(key(name, fill = if (toolTab == i) c.accent else null, special = true, h = kh * 3 / 5) { toolTab = i; render() })
+            addView(key(name, fill = if (toolTab == i) c.accent else null, special = true, h = kh * 3 / 5) { toolTab = i; toolGroup = 0; render() })
         }
     })
     when (toolTab) {
         0 -> {
             val (fix, formal, friendly, shorter) = Prompt.REWRITE.values.toList()
-            tiles(
+            val ask = listOf(
                 tile("✨", "Fix", "Fix grammar and spelling") { rewrite(fix) },
                 tile(null, "Proofread", "List each mistake with a short reason") { proofread() },
                 tile(null, "Formal", "Rewrite to sound polite and professional") { rewrite(formal) },
@@ -63,16 +73,22 @@ internal fun GhostIme.renderTools() {
                 tile(null, "Explain", "Explain the message you copied in plain words") { explain() },
                 tile(null, "Tone", "How your message sounds to the reader") { toneCheck() },
             )
-            // Your saved Ask instructions. Long-press one to remove it.
-            prefs.askSaved.takeIf { it.isNotEmpty() }?.let { saved ->
-                stretch(row().apply {
-                    for (p in saved) addView(key(p.take(22), special = true, desc = "Ask: $p. Long-press to remove",
-                        longPress = { prefs.askSaved = prefs.askSaved - p; render() }) { tools = false; askAi(p) }
-                        .apply { textSize = 12f; maxLines = 2; Icons.lead(this, "★", 14) })
-                })
+            // Your saved Ask instructions sit with Ask. Long-press one to remove it.
+            val saved = prefs.askSaved.take(5).map { p ->
+                key(p.take(22), special = true, desc = "Ask: $p. Long-press to remove",
+                    longPress = { prefs.askSaved = prefs.askSaved - p; render() }) { tools = false; askAi(p) }
+                    .apply { textSize = 12f; maxLines = 2; Icons.lead(this, "★", 14); (layoutParams as LinearLayout.LayoutParams).height = -1 }
             }
+            grouped(listOf(
+                "Rewrite" to listOf("Fix", "Formal", "Friendly", "Shorter", "Emoji-ify", "Bullets", "Continue"),
+                "Understand" to listOf("Proofread", "Tone", "Summary", "Explain", "Replies"),
+                "Ask" to listOf("Ask", "Ask files", "Agent"),
+            ), ask, mapOf("Ask" to saved))
         }
-        1 -> tiles(
+        1 -> grouped(listOf(
+            "Protect" to listOf("Seal", "Open seal", "Redact", "Hidden ink"),
+            "Secrets" to listOf("Paste once", "Password", "Passphrase", "Notes", "Clips"),
+        ), listOf(
             tile("🔒", "Seal", "Encrypt this message with a passphrase") { seal() },
             tile("🔓", "Open seal", "Open a sealed message you copied") { openSealed() },
             tile("█", "Redact", "Black out names, numbers, emails and addresses") { redact() },
@@ -88,10 +104,13 @@ internal fun GhostIme.renderTools() {
                     else -> { tools = false; clipsOpen = true; render() }
                 }
             },
-        )
+        ))
         3 -> {
             val (sweeter, flirty, apology) = Prompt.LOVE.values.toList()
-            tiles(
+            grouped(listOf(
+                "Write" to listOf("Sweeter", "Flirty", "Apology", "Miss you", "Notes", "Together"),
+                "Secret" to listOf("Seal", "Open", "Code", "Decode"),
+            ), listOf(
                 tile(null, "Sweeter", "Rewrite to sound sweeter") { rewrite(sweeter) },
                 tile(null, "Flirty", "Rewrite to sound playful and flirty") { rewrite(flirty) },
                 tile(null, "Apology", "Make an apology sound sincere") { rewrite(apology) },
@@ -106,9 +125,13 @@ internal fun GhostIme.renderTools() {
                 tile(null, "Together", "How long you've been together") {
                     builtin("us")?.let(::insert) ?: say("Set your date in Ghostboard's settings first.")
                 },
-            )
+            ))
         }
-        4 -> tiles(
+        4 -> grouped(listOf(
+            "Calculate" to listOf("Calc", "Keypad", "Convert", "Tip", "Clock", "Stopwatch", "Colour", "Random"),
+            "Text" to listOf("Find", "Lines", "Stats"),
+            "Extras" to listOf("QR code", "Card", "Settings"),
+        ), listOf(
             tile(null, "Calc", "Work out a sum, a date or a dice roll") {
                 askFor("Sum like 12*4+3, or today+30d, d6 ⏎", hidden = false) { q ->
                     val w = q.trim()
@@ -182,7 +205,7 @@ internal fun GhostIme.renderTools() {
                     if (r == null) say("That range doesn't work.") else utilChoices(r)
                 }
             },
-        )
+        ))
         else -> {
             val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
             stretch(row().apply {

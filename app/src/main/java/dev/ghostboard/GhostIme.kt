@@ -93,6 +93,7 @@ class GhostIme : InputMethodService() {
     var clipsOpen = false
     var tools = false                   // editing toolbar instead of keys
     val TOOLS_HINT = "AI & privacy tools →"   // shown in the strip until the tools are first opened
+    var toolGroup = 0                   // the group inside the open tools tab
     var toolTab = 0                     // tools panel tab: 0 AI, 1 Privacy, 2 Edit
     var selecting = false               // toolbar arrows extend the selection
     var blur = false                    // strip shows dots, not the word (shoulder-surfers)

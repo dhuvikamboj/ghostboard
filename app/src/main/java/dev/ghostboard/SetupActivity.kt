@@ -898,7 +898,7 @@ class SetupActivity : Activity() {
         /** The three things to know, shown at the top. */
         val BASICS = listOf(
             "👻" to "Tap the ghost at the left of the keyboard's top strip to choose how apps see your typing: Ghost, Live or Incognito. Ghostboard remembers it for each app.",
-            "✎" to "Tap the pencil at the right for tools in four tabs: AI (fix, proofread, ask), Privacy (seal, redact, passwords), Edit, and a heart tab for your partner.",
+            "✎" to "Tap the pencil at the right for tools. Tabs say what kind: AI, Privacy, Edit, a heart for your partner and a toolbox. The small row under them names the group, like Rewrite, Understand or Ask.",
             "🔥" to "Hold space to wipe everything learned, notes, pins and the encryption key. It asks before wiping.",
         )
 
