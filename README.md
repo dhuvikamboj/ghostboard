@@ -87,7 +87,7 @@ Ghostboard doesn't.
   - slide on space to move the cursor
   - long-press keys for numbers, symbols and accents (é, ñ, ß), or **swipe up** on a letter for the number or symbol shown in its corner
   - a big 3×4 **number pad** in phone and number fields (with + * # for phones, and ?123 for everything else)
-  - an emoji panel that opens on your 🕘 recent emoji, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
+  - an emoji panel with every Unicode 15.1 emoji (about 1,900, flags included, in the standard order, hiding any your phone's font can't draw) that opens on your 🕘 recent emoji, plus symbol (→ ≈ € ½) and kaomoji ¯\\\_(ツ)\_/¯ tabs
   - two symbol pages (=\\< for ~ | • √ π £ € ₹ ^ ° { } [ ] < > © ™ …), and long-press on symbols for their relatives ($ → ₹ € £ ¥, " → “ ” « »)
   - an optional number row, and a preview bubble over the key you press
 - **⌨️ Text shortcuts.** Save `;addr` or `;sig` once, then type it and press space to insert the text. Built in: `;date`, `;time`, `;now`, `;us`, `;anniv`. **Templates:** put blanks in the text, like `Meet at {time} in {place}?`, and the keyboard asks for each one in the strip before typing it.
@@ -213,5 +213,7 @@ The Hindi word list in `app/src/main/assets/words_hi.txt` is trimmed from Freque
 The Hinglish and Pinglish lists in `app/src/main/assets/words_hinglish.txt` and `words_pinglish.txt`, and the script lists `translit_hinglish.txt` and `translit_pinglish.txt` (the most common native spelling of each romanized word, from Dakshina's transliteration pairs), are built from the [Dakshina dataset](https://github.com/google-research-datasets/dakshina) by Google Research, licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are shared under the same licence. Changes: word counts from Dakshina's romanized Hindi and Punjabi sentences; for Hinglish, the FrequencyWords Hindi counts mapped through Dakshina's romanization lexicon; plus a short hand-written list of common chat words, ranked first.
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (`third_party/llama.cpp`) is MIT-licensed. The Qwen3.5 model is not included; it is Apache 2.0.
+
+The emoji list in `EmojiData.kt` comes from the [emoji-picker-react](https://github.com/ealush/emoji-picker-react) package (MIT), itself built from Unicode's emoji data.
 
 The key and button icons in `app/src/main/res/drawable/` are [Material Icons](https://github.com/google/material-design-icons) (Round) by Google, licensed [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), except the ghost and shift icons, which are drawn for this project.

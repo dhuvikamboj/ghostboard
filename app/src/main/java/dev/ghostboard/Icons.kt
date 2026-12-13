@@ -25,7 +25,7 @@ object Icons {
         "🕘" to R.drawable.ic_history, "⏱" to R.drawable.ic_timer, "🧮" to R.drawable.ic_calculate,
         "😀" to R.drawable.ic_emoji_emotions, "👍" to R.drawable.ic_thumb_up, "🐶" to R.drawable.ic_pets,
         "🍕" to R.drawable.ic_restaurant, "⚽" to R.drawable.ic_emoji_events, "🚗" to R.drawable.ic_directions_car,
-        "💡" to R.drawable.ic_lightbulb, Emoji.SYMBOLS to R.drawable.ic_tag, Emoji.KAOMOJI to R.drawable.ic_text_format,
+        "💡" to R.drawable.ic_lightbulb, "🏁" to R.drawable.ic_flag, Emoji.SYMBOLS to R.drawable.ic_tag, Emoji.KAOMOJI to R.drawable.ic_text_format,
         "☆" to R.drawable.ic_star_border, "★" to R.drawable.ic_star, "☑" to R.drawable.ic_check_box, "☐" to R.drawable.ic_check_box_outline_blank, "✨" to R.drawable.ic_auto_fix_high, "◯" to R.drawable.ic_visibility, "🕶" to R.drawable.ic_visibility_off,
     )
 

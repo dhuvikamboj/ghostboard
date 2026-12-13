@@ -294,6 +294,7 @@ class GhostIme : InputMethodService() {
         super.onCreate()
         lang = prefs.lang
         loadLex(lang)
+        Thread { drawableGroups }.start()  // checks ~1900 emoji against the font once, off the main thread
         clip.addPrimaryClipChangedListener(clipListener)
     }
 
@@ -1918,9 +1919,9 @@ class GhostIme : InputMethodService() {
     private fun renderEmoji() {
         val kh = keyH
         val recent = prefs.recentEmoji
-        val found = emojiQuery?.let { q -> listOf("🔍" to Emoji.search(q).ifEmpty { listOf("🤷") }) }.orEmpty()
+        val found = emojiQuery?.let { q -> listOf("🔍" to Emoji.search(q).filter(::drawable).ifEmpty { listOf("🤷") }) }.orEmpty()
         // 🕘 Recent is always there (right after a search), so the other tabs don't move once you use an emoji.
-        val groups = found + listOf("🕘" to recent) + Emoji.GROUPS
+        val groups = found + listOf("🕘" to recent) + drawableGroups
         emojiTab = emojiTab.coerceIn(0, groups.size - 1)
         keys.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1978,6 +1979,16 @@ class GhostIme : InputMethodService() {
             addView(spaceKey(kh))
             addView(key("⌫", 1.5f, special = true, h = kh, desc = "Delete", repeat = true) {})
         })
+    }
+
+    private val drawCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** Whether the phone's font can draw [e]. Newer emoji than the phone knows would show as empty boxes. */
+    private fun drawable(e: String) = drawCache.getOrPut(e) { glyphs.hasGlyph(e) }
+
+    /** The emoji tabs with only what this phone can draw (symbols and kaomoji are plain text, so they all stay). */
+    private val drawableGroups by lazy {
+        Emoji.GROUPS.map { (icon, list) -> icon to if (icon == Emoji.SYMBOLS || icon == Emoji.KAOMOJI) list else list.filter(::drawable) }
     }
 
     private val toneCache = HashMap<String, Boolean>()
