@@ -82,6 +82,7 @@ class SetupActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         asking = false
+        if (requestCode == 3) return data?.data.let { if (resultCode == RESULT_OK && it != null) addDoc(it) }
         if (requestCode == 2) return data?.data.let { if (resultCode == RESULT_OK && it != null) importModel(it) }
         if (resultCode == RESULT_OK) unlocked = true else finish()
     }
@@ -161,6 +162,7 @@ class SetupActivity : Activity() {
         shortcuts()
         couples()
         notes()
+        files()
         apps()
 
         section("Tricks").apply { tips(TIPS) }
@@ -533,6 +535,42 @@ class SetupActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    // ---- files for the AI ----
+
+    private fun files() {
+        val c = section("Files for the AI")
+        val all = Docs.load(this)
+        c.addView(label("Give the AI text files (notes, a contract as .txt or .md, a CSV, code). In the keyboard, pencil → AI → Ask files " +
+            "answers from them and your notes. Encrypted on this phone; nothing is sent anywhere.", 14f, DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+        all.forEachIndexed { i, d ->
+            c.item({}) {
+                addView(label("${d.name}  ·  ${d.text.length / 1000 + 1} KB", 15f, INK).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label("✕", 16f, DIM).apply { Icons.show(this, "✕", 20)
+                    setPadding(dp(14), dp(8), dp(4), dp(8)); contentDescription = "Remove file"
+                    setOnClickListener { Docs.save(this@SetupActivity, all.filterIndexed { j, _ -> j != i }); build() }
+                })
+            }
+        }
+        if (all.size < Docs.MAX_FILES) c.item({
+            asking = true  // opening the picker is not leaving the screen: don't lock again after it
+            @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 3)
+        }) { addView(label("+  Add file…", 16f, ACCENT)) }
+    }
+
+    private fun addDoc(uri: android.net.Uri) {
+        Thread {
+            val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readNBytes(3_000_000) } }.getOrNull()
+            val text = bytes?.let(Docs::decode)
+            val name = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: "file"
+            runOnUiThread {
+                if (text == null) Toast.makeText(this, "That isn't a text file. PDFs and images aren't supported yet.", Toast.LENGTH_LONG).show()
+                else { Docs.save(this, Docs.load(this) + Docs.Doc(name, text)); build() }
+            }
+        }.start()
     }
 
     // ---- per-app modes ----

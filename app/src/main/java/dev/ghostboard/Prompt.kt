@@ -66,6 +66,8 @@ object Prompt {
 
     const val CONTINUE = "Continue the text with one or two more sentences, in the same language, style and point of view. " +
         "Output only the new sentences."
+    const val FILES = "Answer the question using only the excerpts. If they don't contain the answer, say so. Be brief. Use the same language as the question."
+
     const val TONE = "Say how this message will sound to the person who reads it, in one short sentence that starts " +
         "with the tone in a word or two (for example: Friendly, Curt, Angry, Sarcastic, Formal, Warm). " +
         "Use the same language as the message."

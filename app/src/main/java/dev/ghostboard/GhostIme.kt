@@ -861,7 +861,7 @@ class GhostIme : InputMethodService() {
     private fun panic() {
         lexes.values.forEach(Lexicon::wipe)
         noBackupFilesDir.listFiles()?.filter { it.name.startsWith("words") || it.name.startsWith("pairs") }?.forEach { it.delete() }
-        Notes.save(this, emptyList())
+        Notes.save(this, emptyList()); Docs.save(this, emptyList())
         pins.clear(); Pins.save(this, pins)
         Vault.shred()
         clearing = clip.hasPrimaryClip()
@@ -1402,6 +1402,23 @@ class GhostIme : InputMethodService() {
     }
 
     private fun summarize() = readCopied("TL;DR", Prompt.SUMMARY)
+    /** Answers a question from the best-matching parts of your files and notes, and says which they were. */
+    private fun askFiles() {
+        if (sensitive) return say("The AI doesn't read password or number fields.")
+        if (Docs.load(this).isEmpty() && Notes.load(this).isEmpty()) return say("Add files or notes in Ghostboard's settings first.")
+        askFor("Ask about your files ⏎", hidden = false) { q ->
+            if (q.isBlank()) return@askFor say("Nothing asked.")
+            runAi("Searching…", show = { reading = "Answer\n\n" + it[0] }) {
+                val hits = Docs.search(q, Docs.pieces(this))
+                if (hits.isEmpty()) { aiNote = "Nothing in your files matches that."; return@runAi null }
+                val from = hits.map { it.source }.distinct().joinToString(", ")
+                val excerpts = hits.joinToString("\n\n") { "[${it.source}] ${it.text}" }.take(2000)
+                Llm.chat(this, Prompt.FILES, "Excerpts:\n$excerpts\n\nQuestion: $q", maxTokens = 200, raw = true)
+                    ?.let { listOf("$it\n\nFrom: $from") }
+            }
+        }
+    }
+
     private fun explain() = readCopied("What it means", Prompt.EXPLAIN)
 
     /** How the message you're writing may sound to the person who reads it. */
@@ -1636,6 +1653,7 @@ class GhostIme : InputMethodService() {
                     tile(null, "Emoji-ify", "Add fitting emoji to your message") { rewrite(Prompt.EMOJIFY) },
                     tile(null, "Bullets", "Turn into a bullet list, or a list into sentences") { bullets() },
                     tile("✎", "Ask", "Tell the AI what to do with your text, or what to write") { askAi() },
+                    tile(null, "Ask files", "Answer a question from your files and notes") { askFiles() },
                     tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
                     tile("📄", "Summary", "Summarize the text you copied") { summarize() },
