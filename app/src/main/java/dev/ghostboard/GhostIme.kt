@@ -33,6 +33,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ProgressBar
 import android.widget.LinearLayout
@@ -2251,13 +2252,18 @@ class GhostIme : InputMethodService() {
             !prefs.seenTools -> TOOLS_HINT
             else -> modeShort()
         }
-        strip.addView(label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
+        val main = label(text, if (word.isEmpty()) c.dim else c.ink, 1f).apply {
             if (word.isNotEmpty()) { typeface = Typeface.DEFAULT_BOLD; textSize = 18f; minWidth = dp(72); wordLabel = this }
             if (text == TOOLS_HINT) { setTextColor(c.accent); setOnClickListener { tools = true; prefs.seenTools = true; render() } }
-        })
+        }
+        strip.addView(main)
         val box = row()
-        strip.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(box) },
-            LinearLayout.LayoutParams(-2, -1))
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; isFillViewport = true
+            isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(24))  // a hint that there is more to the side
+            addView(box, FrameLayout.LayoutParams(-2, -1))
+        }
+        strip.addView(scroller, LinearLayout.LayoutParams(-2, -1))
         when {
             accents.isNotEmpty() -> accents.forEach { a -> box.addView(chip(a) { type(a) }) }
             stripActs != null -> {
@@ -2292,6 +2298,14 @@ class GhostIme : InputMethodService() {
                 }
                 if (word.isEmpty() && (clips.isNotEmpty() || pins.isNotEmpty())) box.addView(chip("") { clipsOpen = true; drawStrip() }.apply { Icons.show(this, "📋", 20); contentDescription = "Clipboard history" })
             }
+        }
+        // Chips get all the room that is left (so they scroll and the pencil stays on screen); the label gives way.
+        if (box.childCount > 0) {
+            box.gravity = Gravity.END
+            scroller.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            main.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) }
+            main.maxWidth = dp(170); main.maxLines = 1; main.ellipsize = TextUtils.TruncateAt.END
+            if (stripActs != null || clipsOpen || accents.isNotEmpty()) main.visibility = View.GONE
         }
         strip.addView(label("✎", if (tools) c.accent else c.dim, 0f).apply {
             textSize = 20f; contentDescription = "Editing tools"
