@@ -316,14 +316,14 @@ class GhostIme : InputMethodService() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false  // key previews pop up over the row above
-            setPadding(dp(3), dp(2), dp(3), dp(8))
+            setPadding(0, dp(2), 0, dp(8))  // no side padding: q and p reach the screen edge
             addView(strip, LinearLayout.LayoutParams(-1, dp(46)))
             addView(hand, LinearLayout.LayoutParams(-1, -2))
             // Android 15+ draws the IME under the nav bar; keep keys above it.
             setOnApplyWindowInsetsListener { v, ins ->
                 val bottom = if (Build.VERSION.SDK_INT >= 30) ins.getInsets(WindowInsets.Type.navigationBars()).bottom
                 else @Suppress("DEPRECATION") ins.systemWindowInsetBottom
-                v.setPadding(dp(3), dp(2), dp(3), dp(8) + bottom)
+                v.setPadding(0, dp(2), 0, dp(8) + bottom)
                 ins
             }
         }
@@ -2146,8 +2146,10 @@ class GhostIme : InputMethodService() {
         setTextColor(if (fill != null) c.onAccent else c.ink)
         textSize = if (text.length > 1 && text != "⌫") 15f else 22f
         gravity = Gravity.CENTER
-        background = keyBg(fill ?: if (special) c.key2 else c.key, fill != null)
-        layoutParams = LinearLayout.LayoutParams(0, dp(h), weight).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }
+        // The gap between keys is inside the key (an inset), not a margin: a tap in a gap still lands on a key
+        // instead of nowhere, which is what dropped letters when typing fast.
+        background = android.graphics.drawable.InsetDrawable(keyBg(fill ?: if (special) c.key2 else c.key, fill != null), dp(3), dp(4), dp(3), dp(4))
+        layoutParams = LinearLayout.LayoutParams(0, dp(h) + dp(8), weight)
         if (Icons.has(text)) Icons.show(this, text)
         // Backspace: tap deletes a letter, hold repeats, slide left deletes whole words (one per ~40 dp; slide back to undo).
         if (repeat) setOnTouchListener(object : View.OnTouchListener {
