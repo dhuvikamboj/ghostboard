@@ -89,16 +89,63 @@ class SetupActivity : Activity() {
         if (resultCode == RESULT_OK) unlocked = true else finish()
     }
 
+    private var screen = "home"
+    private var shownScreen = "home"
+
+    private val MENU = listOf(
+        Triple("looks", "Look and feel", "Theme, key style, size, sounds and feel"),
+        Triple("typing", "Typing", "Autocorrect, suggestions, languages, shortcuts"),
+        Triple("privacy", "Privacy", "Ghost mode, scrubbers, clipboard, per-app modes"),
+        Triple("ai", "On-device AI", "The model and the files it can read"),
+        Triple("you", "You and your partner", "Avatar, notes, together since"),
+        Triple("activity", "Activity", "This week, milestones, typing map"),
+        Triple("tricks", "Tricks", "Gestures and shortcuts worth knowing"),
+    )
+
+    private fun open(id: String) { screen = id; build() }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (screen != "home" && !(prefs.lock && !unlocked)) open("home") else @Suppress("DEPRECATION") super.onBackPressed() }
+
     private fun build() {
         val sv = body.parent as ScrollView
-        val y = sv.scrollY
-        sv.post { sv.scrollTo(0, y) }  // rebuilding after an edit shouldn't jump to the top
+        val y = if (screen == shownScreen) sv.scrollY else 0  // after an edit stay put; a new screen starts at the top
+        shownScreen = screen
+        sv.post { sv.scrollTo(0, y) }
         body.removeAllViews()
-        hero()
-        section("The basics").apply { tips(BASICS) }
-        report()
-        milestones()
+        if (screen == "home") {
+            hero()
+            section("The basics").apply { tips(BASICS) }
+            heading("Settings")
+            card().apply { for ((id, title, sub) in MENU) item({ open(id) }) {
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label(title, 16f, INK)); addView(label(sub, 13f, DIM))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label("\u203A", 22f, DIM))
+            } }
+        } else {
+            body.addView(label("\u2039  Settings", 16f, ACCENT, bold = true).apply {
+                setPadding(dp(4), dp(10), dp(12), dp(10)); contentDescription = "Back to settings"; setOnClickListener { open("home") }
+            })
+            body.addView(label(MENU.first { it.first == screen }.second, 28f, INK, bold = true).apply { setPadding(dp(4), dp(4), 0, dp(4)) })
+            when (screen) {
+                "looks" -> looks()
+                "typing" -> { typing(); languages(); shortcuts() }
+                "privacy" -> { privacy(); apps() }
+                "ai" -> { ai(); files() }
+                "you" -> { couples(); avatars(); notes() }
+                "activity" -> { report(); milestones(); heatmap() }
+                "tricks" -> section("Tricks").apply { tips(TIPS) }
+            }
+        }
+        body.addView(label("No internet permission. Nothing you type leaves this phone.", 13f, DIM).apply {
+            gravity = Gravity.CENTER; setPadding(dp(24), dp(28), dp(24), 0)
+        })
+    }
 
+
+    private fun privacy() {
         section("Privacy").apply {
             toggle("Ghost mode by default", "Words reach apps whole, with scrambled timing", { prefs.ghostDefault }) { prefs.ghostDefault = it }
             toggle("Scrambled PIN pad", "PIN fields show the digits in a new order each time", { prefs.scramblePin }) { prefs.scramblePin = it }
@@ -118,6 +165,9 @@ class SetupActivity : Activity() {
             choice("Forget words you stop using after", listOf("Never" to 0, "30 days" to 30, "90 days" to 90), prefs.forgetDays) { prefs.forgetDays = it }
         }
 
+    }
+
+    private fun looks() {
         section("Keyboard").apply {
             choice("Theme", listOf("System" to "system", "Light" to "light", "Dark" to "dark", "Black" to "oled",
                 "Aurora" to "aurora", "Sunset" to "sunset", "Ocean" to "ocean", "Neon" to "neon"), prefs.theme) { prefs.theme = it }
@@ -135,6 +185,11 @@ class SetupActivity : Activity() {
             toggle("Key preview", "A bubble shows the key you press", { prefs.keyPopup }) { prefs.keyPopup = it }
             toggle("Vibrate on key press", null, { prefs.haptics }) { prefs.haptics = it }
             toggle("Key sounds", "The phone's own key click", { prefs.sounds }) { prefs.sounds = it }
+        }
+    }
+
+    private fun typing() {
+        section("Typing").apply {
             choice("Autocorrect", listOf("Off" to "off", "Gentle" to "gentle", "Normal" to "normal"), prefs.correction) { prefs.correction = it }
             toggle("Shortcuts without ;", "Typing a shortcut's name and space expands it, like omw", { prefs.plainShortcuts }) { prefs.plainShortcuts = it }
             toggle("Other words when you tap a word", "Tap into a word you typed to swap it for another", { prefs.wordAlts }) { prefs.wordAlts = it }
@@ -144,6 +199,9 @@ class SetupActivity : Activity() {
             toggle("Smart punctuation", "-- to —, ... to …, curly quotes, and ( [ \" close themselves", { prefs.smartPunct }) { prefs.smartPunct = it }
         }
 
+    }
+
+    private fun languages() {
         section("Languages").apply {
             addView(label("Turn on more than one and a language key appears next to the emoji key. Tap it to switch.", 14f, DIM).apply {
                 setPadding(dp(18), dp(16), dp(18), dp(8))
@@ -160,20 +218,6 @@ class SetupActivity : Activity() {
             }
         }
 
-        ai()
-        shortcuts()
-        couples()
-        avatars()
-        notes()
-        files()
-        apps()
-
-        section("Tricks").apply { tips(TIPS) }
-        heatmap()
-
-        body.addView(label("No internet permission. Nothing you type leaves this phone.", 13f, DIM).apply {
-            gravity = Gravity.CENTER; setPadding(dp(24), dp(28), dp(24), 0)
-        })
     }
 
     private fun LinearLayout.tips(list: List<Pair<String, String>>) {
