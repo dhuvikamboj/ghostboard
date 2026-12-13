@@ -1419,6 +1419,29 @@ class GhostIme : InputMethodService() {
         }
     }
 
+    /** The AI picks tools (up to three, one at a time), sees what each returns, then answers. Every step is listed. */
+    private fun agent() {
+        if (sensitive) return say("The AI doesn't read password or number fields.")
+        askFor("Ask anything ⏎", hidden = false) { q ->
+            if (q.isBlank()) return@askFor say("Nothing asked.")
+            runAi("Thinking…", show = { reading = "Answer\n\n" + it[0] }) {
+                val steps = ArrayList<String>()
+                for (round in 1..3) {
+                    val context = "Question: $q" + if (steps.isEmpty()) "" else "\nSo far:\n" + steps.joinToString("\n")
+                    val call = Llm.chat(this, Tools.PROMPT, context, maxTokens = 60, raw = true, grammar = Tools.GRAMMAR)?.let(Tools::parse)
+                    if (call == null || call.tool == "answer") break
+                    val out = Tools.run(call, { Docs.pieces(this) })
+                    steps += "${call.tool}(${call.arg}): ${out ?: "no result"}"
+                    if (out == null) break  // a tool that can't handle it: answer with what there is
+                }
+                val used = steps.joinToString("\n") { "• $it" }
+                val ctx = "Question: $q" + if (steps.isEmpty()) "" else "\nTool results:\n" + steps.joinToString("\n")
+                Llm.chat(this, Tools.ANSWER, ctx.take(2400), maxTokens = 200, raw = true)
+                    ?.let { listOf(if (steps.isEmpty()) it else "$it\n\nSteps:\n$used") }
+            }
+        }
+    }
+
     private fun explain() = readCopied("What it means", Prompt.EXPLAIN)
 
     /** How the message you're writing may sound to the person who reads it. */
@@ -1654,6 +1677,7 @@ class GhostIme : InputMethodService() {
                     tile(null, "Bullets", "Turn into a bullet list, or a list into sentences") { bullets() },
                     tile("✎", "Ask", "Tell the AI what to do with your text, or what to write") { askAi() },
                     tile(null, "Ask files", "Answer a question from your files and notes") { askFiles() },
+                    tile(null, "Agent", "Ask anything: the AI picks tools like calc, dates, clocks and your files") { agent() },
                     tile("💬", "Replies", "Suggest replies to the message you copied") { suggestReplies() },
                     tile("✍", "Continue", "Write the next sentence or two") { continueWriting() },
                     tile("📄", "Summary", "Summarize the text you copied") { summarize() },
@@ -1751,6 +1775,7 @@ class GhostIme : InputMethodService() {
                     }
                 },
                 tile(null, "Settings", "Flip common settings without leaving the keyboard") { quickSettings() },
+                tile(null, "Card", "Turn your message into a picture") { cardStyles() },
                 tile(null, "Keypad", "A calculator keypad") { calcExpr.setLength(0); calcOpen = true; tools = false; render() },
                 tile(null, "Stopwatch", "Time something, then type the time") { swOpen = true; tools = false; render() },
                 tile(null, "Find", "Find and replace in the selection or message") {
@@ -2018,6 +2043,33 @@ class GhostIme : InputMethodService() {
         if (base.codePointCount(0, base.length) != 1) return e
         val t = base + String(Character.toChars(0x1F3FA + n))
         return if (toneCache.getOrPut(base) { glyphs.hasGlyph(t) }) t else e
+    }
+
+    /** Pick a look for the card; the picture is made from the selection or the message, then inserted or copied. */
+    private fun cardStyles() {
+        val text = target(600) ?: return
+        stripActs = Cards.STYLES.map { st -> st.name to { stripActs = null; sendCard(text, st) } }
+        drawStrip()
+    }
+
+    private fun sendCard(text: String, st: Cards.Style) {
+        say("Making the card…")
+        Thread {
+            val uri = Cards.save(this, Cards.render(text, st))
+            h.post {
+                val ei = currentInputEditorInfo
+                val types = ei?.contentMimeTypes?.toList()
+                    ?: ei?.extras?.getStringArray("androidx.core.view.inputmethod.EditorInfoCompat.CONTENT_MIME_TYPES")?.toList().orEmpty()
+                val takes = types.any { it == "image/png" || it == "image/*" }
+                val info = android.view.inputmethod.InputContentInfo(uri, ClipDescription("Ghostboard card", arrayOf("image/png")))
+                if (takes && currentInputConnection?.commitContent(info, android.view.inputmethod.InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null) == true)
+                    say("Card sent.")
+                else {
+                    clip.setPrimaryClip(ClipData.newUri(contentResolver, "Ghostboard card", uri))
+                    say("This app won't take pictures from the keyboard, so the card is copied. Paste it.")
+                }
+            }
+        }.start()
     }
 
     /** Quick settings: chips that flip common settings without leaving the keyboard. */

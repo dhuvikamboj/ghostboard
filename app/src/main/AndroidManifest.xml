@@ -12,6 +12,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".CardProvider"
+            android:authorities="dev.ghostboard.cards"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".GhostIme"
             android:exported="true"
