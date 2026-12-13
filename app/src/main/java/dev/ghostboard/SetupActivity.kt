@@ -599,7 +599,9 @@ class SetupActivity : Activity() {
         var av = load(editingPartner) ?: Avatar.random().also { if (editingPartner) prefs.partner = it.encode() else prefs.avatar = it.encode() }
         val preview = ImageView(this).apply { adjustViewBounds = true }
         val refresh = ArrayList<() -> Unit>()   // repaint the selection rings
-        val rerender = ArrayList<() -> Unit>()  // redraw the thumbnails (after a colour change)
+        val rerender = ArrayList<Pair<String, () -> Unit>>()  // redraw the thumbnails: (strip title, redraw)
+        /** After a change, every strip but [except] shows the new avatar (new hair on every face, and so on). */
+        fun redraw(except: String? = null) = rerender.forEach { if (it.first != except) it.second() }
         fun changed() {
             if (editingPartner) prefs.partner = av.encode() else prefs.avatar = av.encode()
             val me = Avatar.decode(prefs.avatar) ?: av
@@ -627,16 +629,20 @@ class SetupActivity : Activity() {
             for (i in (if (none) -1 else 0) until count) {
                 val iv = ImageView(context).apply {
                     contentDescription = "$title ${i + 1}"
-                    setOnClickListener { set(i); changed() }
+                    setOnClickListener { set(i); changed(); redraw(title) }
                     if (i < 0) { setImageDrawable(null) }
                 }
                 if (i < 0) row.addView(label("None", 13f, INK).apply {
-                    gravity = Gravity.CENTER; setOnClickListener { set(-1); changed() }; tag = i
+                    gravity = Gravity.CENTER; setOnClickListener { set(-1); changed(); redraw(title) }; tag = i
                 }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { setMargins(0, 0, dp(8), 0) })
                 else row.addView(iv, LinearLayout.LayoutParams(dp(64), dp(64)).apply { setMargins(0, 0, dp(8), 0) })
                 val v = row.getChildAt(row.childCount - 1)
                 refresh += { v.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(CARD2); if (get() == i) setStroke(dp(3), ACCENT) } }
-                if (i >= 0) { val draw = { thumbPool.execute { val b = thumb(variant(av.copy(), i)); runOnUiThread { iv.setImageBitmap(b) } } }; draw(); rerender += draw }
+                if (i >= 0) {
+                    var ver = 0  // only the newest request for this thumbnail is drawn
+                    val draw = { val v = ++ver; thumbPool.execute { if (v == ver) { val b = thumb(variant(av.copy(), i)); runOnUiThread { iv.setImageBitmap(b) } } } }
+                    draw(); rerender += title to draw
+                }
             }
         }
         strip("Hair", Avatar.HEADS, false, { av.head }, { av.head = it }) { a, i -> a.also { it.head = i } }
@@ -652,7 +658,7 @@ class SetupActivity : Activity() {
             val row = LinearLayout(context)
             addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
             colors.forEachIndexed { i, col ->
-                val v = View(context).apply { contentDescription = "$title ${i + 1}"; setOnClickListener { set(i); changed(); rerender.forEach { it() } } }
+                val v = View(context).apply { contentDescription = "$title ${i + 1}"; setOnClickListener { set(i); changed(); redraw() } }
                 row.addView(v, LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(0, 0, dp(10), 0) })
                 refresh += { v.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col); if (get() == i) setStroke(dp(3), INK) else setStroke(1, LINE) } }
             }
@@ -660,7 +666,7 @@ class SetupActivity : Activity() {
         dots("Skin", Avatar.SKIN, { av.skin }, { av.skin = it })
         dots("Hair colour", Avatar.HAIR, { av.hair }, { av.hair = it })
         dots("Clothes", Avatar.CLOTH, { av.cloth }, { av.cloth = it })
-        c.item({ av = Avatar.random(); changed(); rerender.forEach { it() } }) { addView(label("Randomise", 16f, ACCENT)) }
+        c.item({ av = Avatar.random(); changed(); redraw() }) { addView(label("Randomise", 16f, ACCENT)) }
         changed()
     }
 

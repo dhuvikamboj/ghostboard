@@ -87,14 +87,15 @@ object Peeps {
     fun names(ctx: Context, kind: String): List<String> = load(ctx)[kind].orEmpty().map { it.name }
     fun faceIndex(ctx: Context, name: String) = names(ctx, "face").indexOf(name).coerceAtLeast(0)
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private fun color(spec: String, a: Avatar): Int = when (spec) {
         "@skin" -> Avatar.SKIN[a.skin]; "@hair" -> Avatar.HAIR[a.hair]; "@clothing" -> Avatar.CLOTH[a.cloth]
         else -> spec.removePrefix("#").let { h -> (if (h.length == 3) h.map { "$it$it" }.joinToString("") else h).toLong(16).toInt() or 0xFF000000.toInt() }
     }
 
+    // A Paint per call: the editor draws thumbnails on one thread while the main thread draws the preview.
     private fun part(canvas: Canvas, ctx: Context, kind: String, index: Int, a: Avatar) {
         val p = load(ctx)[kind]?.getOrNull(index) ?: return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         for (r in p.recs) {
             r.path.fillType = if (r.evenOdd) Path.FillType.EVEN_ODD else Path.FillType.WINDING
             if (r.fill != "-") { paint.style = Paint.Style.FILL; paint.color = color(r.fill, a); canvas.drawPath(r.path, paint) }
