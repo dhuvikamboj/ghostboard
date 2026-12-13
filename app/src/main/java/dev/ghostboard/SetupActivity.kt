@@ -17,6 +17,8 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -161,6 +163,7 @@ class SetupActivity : Activity() {
         ai()
         shortcuts()
         couples()
+        avatars()
         notes()
         files()
         apps()
@@ -535,6 +538,86 @@ class SetupActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    // ---- avatar ----
+
+    private var editingPartner = false
+    private val thumbPool by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    private fun thumb(a: Avatar) = android.graphics.Bitmap.createBitmap(160, 160, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+        android.graphics.Canvas(b).apply { translate(-25f, -10f); scale(0.3f, 0.3f); Peeps.draw(this, this@SetupActivity, a) }
+    }
+
+    private fun avatars() {
+        val c = section("Avatar")
+        fun load(partner: Boolean) = Avatar.decode(if (partner) prefs.partner else prefs.avatar)
+        var av = load(editingPartner) ?: Avatar.random().also { if (editingPartner) prefs.partner = it.encode() else prefs.avatar = it.encode() }
+        val preview = ImageView(this).apply { adjustViewBounds = true }
+        val refresh = ArrayList<() -> Unit>()   // repaint the selection rings
+        val rerender = ArrayList<() -> Unit>()  // redraw the thumbnails (after a colour change)
+        fun changed() {
+            if (editingPartner) prefs.partner = av.encode() else prefs.avatar = av.encode()
+            val me = Avatar.decode(prefs.avatar) ?: av
+            preview.setImageBitmap(Stickers.render(this, if (editingPartner) (Avatar.decode(prefs.partner) ?: av) else me, null, Stickers.POSES[0]))
+            refresh.forEach { it() }
+        }
+        c.addView(label("Your cartoon self for stickers. In the keyboard, the emoji panel has a stickers tab with you in many moods. " +
+            "Artwork: Open Peeps by Pablo Stanley (CC0).", 14f, DIM).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+        c.item {
+            for ((i, t) in listOf("Me", "Partner").withIndex()) addView(label(t, 15f, if ((i == 1) == editingPartner) BG else INK, bold = (i == 1) == editingPartner).apply {
+                gravity = Gravity.CENTER; setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = round(if ((i == 1) == editingPartner) ACCENT else CARD2, 10)
+                setOnClickListener { editingPartner = i == 1; build() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+        c.item { addView(preview, LinearLayout.LayoutParams(dp(200), dp(200)).apply { gravity = Gravity.CENTER_HORIZONTAL }); gravity = Gravity.CENTER }
+
+        /** A row of picture choices: [none] adds a "None" first, [variant] makes the avatar a thumbnail would show. */
+        fun strip(title: String, count: Int, none: Boolean, get: () -> Int, set: (Int) -> Unit, variant: (Avatar, Int) -> Avatar) = c.item {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.NO_GRAVITY
+            setPadding(dp(18), dp(12), dp(10), dp(12))
+            addView(label(title, 16f, INK).apply { setPadding(0, 0, 0, dp(8)) })
+            val row = LinearLayout(context)
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            for (i in (if (none) -1 else 0) until count) {
+                val iv = ImageView(context).apply {
+                    contentDescription = "$title ${i + 1}"
+                    setOnClickListener { set(i); changed() }
+                    if (i < 0) { setImageDrawable(null) }
+                }
+                if (i < 0) row.addView(label("None", 13f, INK).apply {
+                    gravity = Gravity.CENTER; setOnClickListener { set(-1); changed() }; tag = i
+                }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { setMargins(0, 0, dp(8), 0) })
+                else row.addView(iv, LinearLayout.LayoutParams(dp(64), dp(64)).apply { setMargins(0, 0, dp(8), 0) })
+                val v = row.getChildAt(row.childCount - 1)
+                refresh += { v.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(CARD2); if (get() == i) setStroke(dp(3), ACCENT) } }
+                if (i >= 0) { val draw = { thumbPool.execute { val b = thumb(variant(av.copy(), i)); runOnUiThread { iv.setImageBitmap(b) } } }; draw(); rerender += draw }
+            }
+        }
+        strip("Hair", Avatar.HEADS, false, { av.head }, { av.head = it }) { a, i -> a.also { it.head = i } }
+        strip("Face", Avatar.FACES, false, { av.face }, { av.face = it }) { a, i -> a.also { it.face = i } }
+        strip("Beard", Avatar.BEARDS, true, { av.beard }, { av.beard = it }) { a, i -> a.also { it.beard = i } }
+        strip("Glasses", Avatar.GLASSES, true, { av.glasses }, { av.glasses = it }) { a, i -> a.also { it.glasses = i } }
+        strip("Mask", Avatar.MASKS, true, { av.mask }, { av.mask = it }) { a, i -> a.also { it.mask = i } }
+
+        fun dots(title: String, colors: IntArray, get: () -> Int, set: (Int) -> Unit) = c.item {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.NO_GRAVITY
+            setPadding(dp(18), dp(12), dp(10), dp(12))
+            addView(label(title, 16f, INK).apply { setPadding(0, 0, 0, dp(8)) })
+            val row = LinearLayout(context)
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            colors.forEachIndexed { i, col ->
+                val v = View(context).apply { contentDescription = "$title ${i + 1}"; setOnClickListener { set(i); changed(); rerender.forEach { it() } } }
+                row.addView(v, LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(0, 0, dp(10), 0) })
+                refresh += { v.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col); if (get() == i) setStroke(dp(3), INK) else setStroke(1, LINE) } }
+            }
+        }
+        dots("Skin", Avatar.SKIN, { av.skin }, { av.skin = it })
+        dots("Hair colour", Avatar.HAIR, { av.hair }, { av.hair = it })
+        dots("Clothes", Avatar.CLOTH, { av.cloth }, { av.cloth = it })
+        c.item({ av = Avatar.random(); changed(); rerender.forEach { it() } }) { addView(label("Randomise", 16f, ACCENT)) }
+        changed()
     }
 
     // ---- files for the AI ----

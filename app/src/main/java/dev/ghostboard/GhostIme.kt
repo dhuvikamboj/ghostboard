@@ -519,8 +519,34 @@ class GhostIme : InputMethodService() {
         }, 30)
     }
 
+    private var delBurst = 0
+    private var lastDelAt = 0L
+
+    /** Several quick deletes in a row: the ghost shakes its head. */
+    private fun shake() {
+        val g = ghostView ?: return
+        if (!prefs.lively) return
+        val d = dp(4).toFloat()
+        g.animate().cancel(); g.translationX = 0f
+        g.animate().translationX(d).setDuration(40).withEndAction {
+            g.animate().translationX(-d).setDuration(70).withEndAction { g.animate().translationX(0f).setDuration(40).start() }.start()
+        }.start()
+    }
+
+    /** Sending a message: the ghost tilts and squints for a moment. */
+    private fun wink() {
+        val g = ghostView ?: return
+        if (!prefs.lively) return
+        g.animate().cancel()
+        g.animate().rotation(-16f).scaleY(0.8f).setDuration(80).withEndAction { g.animate().rotation(0f).scaleY(1f).setDuration(140).start() }.start()
+    }
+
     private fun del() {
         accents = emptyList()
+        val nowMs = SystemClock.uptimeMillis()
+        delBurst = if (nowMs - lastDelAt < 600) delBurst + 1 else 1
+        lastDelAt = nowMs
+        if (delBurst == 4) shake()
         if (ask == null && !sensitive && !noLearn) dels++
         when {
             hold != null -> return
@@ -722,6 +748,7 @@ class GhostIme : InputMethodService() {
     private fun enter() {
         val a = ask
         if (a != null) { ask = null; val p = word.toString(); word.clear(); drawStrip(); a.then(p); return }
+        wink()
         enterWord()
     }
 
@@ -1964,7 +1991,7 @@ class GhostIme : InputMethodService() {
         val recent = prefs.recentEmoji
         val found = emojiQuery?.let { q -> listOf("🔍" to Emoji.search(q).filter(::drawable).ifEmpty { listOf("🤷") }) }.orEmpty()
         // 🕘 Recent is always there (right after a search), so the other tabs don't move once you use an emoji.
-        val groups = found + listOf("🕘" to recent) + drawableGroups
+        val groups = found + listOf("🕘" to recent) + drawableGroups + listOf(Emoji.STICKERS to emptyList())
         emojiTab = emojiTab.coerceIn(0, groups.size - 1)
         keys.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1982,7 +2009,8 @@ class GhostIme : InputMethodService() {
             })
         })
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (groups[emojiTab].second.isEmpty()) grid.addView(label("Emoji you use show up here.", c.dim, 0f).apply {
+        if (groups[emojiTab].first == Emoji.STICKERS) fillStickers(grid)
+        else if (groups[emojiTab].second.isEmpty()) grid.addView(label("Emoji you use show up here.", c.dim, 0f).apply {
             gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(96))
         })
         val faces = groups[emojiTab].first == Emoji.KAOMOJI
@@ -2024,6 +2052,68 @@ class GhostIme : InputMethodService() {
         })
     }
 
+    private val stickerCache = HashMap<String, android.graphics.Bitmap>()
+    private var stickersBusy = false
+
+    /** Your avatar's stickers, tap one to send it. Small copies are kept; the full picture is made when you send. */
+    private fun fillStickers(grid: LinearLayout) {
+        fun note(t: String) = grid.addView(label(t, c.dim, 0f).apply { gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(-1, dp(96)) })
+        val me = Avatar.decode(prefs.avatar) ?: return note("Make your avatar first: Ghostboard app → Avatar.")
+        val partner = Avatar.decode(prefs.partner)
+        val poses = Stickers.POSES.filter { !it.couple || partner != null }
+        fun key(p: Stickers.Pose) = "${me.encode()}|${partner?.encode()}|${p.id}"
+        if (poses.any { key(it) !in stickerCache }) {
+            if (stickerCache.size > 80) stickerCache.clear()
+            if (!stickersBusy) {
+                stickersBusy = true
+                Thread {
+                    for (p in poses) if (key(p) !in stickerCache) {
+                        val full = Stickers.render(this, me, partner, p)
+                        stickerCache[key(p)] = android.graphics.Bitmap.createScaledBitmap(full, 192, 192, true); full.recycle()
+                    }
+                    h.post { stickersBusy = false; if (emoji) render() }
+                }.start()
+            }
+            return note("Making stickers…")
+        }
+        grid.addView(label("Pick one for my message", c.accent, 0f).apply {
+            gravity = Gravity.CENTER; background = pill(c.key2); layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(6), dp(4), dp(6), dp(4)) }
+            setOnClickListener { suggestSticker(me, partner, poses) }
+        })
+        poses.chunked(4).forEach { line ->
+            grid.addView(row().apply {
+                line.forEach { p ->
+                    addView(android.widget.ImageView(context).apply {
+                        setImageBitmap(stickerCache[key(p)]); contentDescription = p.caption
+                        setPadding(dp(3), dp(3), dp(3), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f)
+                        setOnClickListener { tick(it); sendSticker(p, me, partner) }
+                    })
+                }
+                repeat(4 - line.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
+            })
+        }
+    }
+
+    /** The on-device AI reads your message and picks the sticker that fits; you confirm with one tap. */
+    private fun suggestSticker(me: Avatar, partner: Avatar?, poses: List<Stickers.Pose>) {
+        val text = target(400) ?: return
+        val task = "Pick the sticker that best fits the feeling of the message. Stickers: " +
+            poses.joinToString(", ") { "${it.id} (${it.caption})" } + ". Reply with the sticker id only."
+        runAi("Picking…", show = { r ->
+            poses.firstOrNull { it.id == r[0] }?.let { p ->
+                stripActs = listOf("Send \u201C${p.caption}\u201D" to { stripActs = null; sendSticker(p, me, partner) }, "Cancel" to { stripActs = null; drawStrip() })
+            }
+        }) {
+            Llm.chat(this, task, text, maxTokens = 8, grammar = "root ::= " + poses.joinToString(" | ") { "\"${it.id}\"" } + "\n")?.let(::listOf)
+        }
+    }
+
+    private fun sendSticker(p: Stickers.Pose, me: Avatar, partner: Avatar?) {
+        if (sensitive) return say("Stickers aren't sent into password or number fields.")
+        shareImage { Stickers.render(this, me, partner, p) }
+    }
+
     private val drawCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     /** Whether the phone's font can draw [e]. Newer emoji than the phone knows would show as empty boxes. */
@@ -2052,10 +2142,13 @@ class GhostIme : InputMethodService() {
         drawStrip()
     }
 
-    private fun sendCard(text: String, st: Cards.Style) {
-        say("Making the card…")
+    private fun sendCard(text: String, st: Cards.Style) = shareImage { Cards.render(text, st) }
+
+    /** Makes a picture off the main thread, then types it into the app if the app takes images, else copies it. */
+    private fun shareImage(make: () -> android.graphics.Bitmap) {
+        say("Making the picture…")
         Thread {
-            val uri = Cards.save(this, Cards.render(text, st))
+            val uri = Cards.save(this, make())
             h.post {
                 val ei = currentInputEditorInfo
                 val types = ei?.contentMimeTypes?.toList()
@@ -2063,10 +2156,10 @@ class GhostIme : InputMethodService() {
                 val takes = types.any { it == "image/png" || it == "image/*" }
                 val info = android.view.inputmethod.InputContentInfo(uri, ClipDescription("Ghostboard card", arrayOf("image/png")))
                 if (takes && currentInputConnection?.commitContent(info, android.view.inputmethod.InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null) == true)
-                    say("Card sent.")
+                    say("Sent.")
                 else {
                     clip.setPrimaryClip(ClipData.newUri(contentResolver, "Ghostboard card", uri))
-                    say("This app won't take pictures from the keyboard, so the card is copied. Paste it.")
+                    say("This app won't take pictures from the keyboard, so it's copied. Paste it.")
                 }
             }
         }.start()

@@ -30,6 +30,9 @@ class Prefs(private val ctx: Context) {
     var wordAlts: Boolean get() = p.getBoolean("wordAlts", true); set(v) = p.edit().putBoolean("wordAlts", v).apply()
     /** The skin tone (1-5, light to dark) applied to emoji that have one; 0 for the default yellow. */
     var skinTone: Int get() = p.getInt("skinTone", 0); set(v) = p.edit().putInt("skinTone", v).apply()
+    /** Your avatar and your partner's, as [Avatar.encode] strings; empty until made. */
+    var avatar: String get() = p.getString("avatar", "")!!; set(v) = p.edit().putString("avatar", v).apply()
+    var partner: String get() = p.getString("partnerAvatar", "")!!; set(v) = p.edit().putString("partnerAvatar", v).apply()
     var swipeUp: Boolean get() = p.getBoolean("swipeUp", true); set(v) = p.edit().putBoolean("swipeUp", v).apply()
     var counter: Boolean get() = p.getBoolean("counter", false); set(v) = p.edit().putBoolean("counter", v).apply()
     /** The day you got together (epoch day), or -1. */

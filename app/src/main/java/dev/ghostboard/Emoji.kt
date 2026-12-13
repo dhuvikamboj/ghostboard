@@ -32,4 +32,6 @@ object Emoji {
     /** Tabs that hold text faces, shown three to a row and kept out of recents (they contain spaces). */
     const val KAOMOJI = "ツ"
     const val SYMBOLS = "π"
+    /** The tab key for your avatar stickers; it has no emoji of its own. */
+    const val STICKERS = "\u263B"
 }
